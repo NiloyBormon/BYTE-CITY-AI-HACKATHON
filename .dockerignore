@@ -11,6 +11,9 @@ tests
 docs
 tools
 
+# The official documents are reference material, not runtime.
+hackathon guide
+
 # Local configuration and secrets.
 .env
 .env.local

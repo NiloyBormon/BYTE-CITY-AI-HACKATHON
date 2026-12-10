@@ -15,7 +15,11 @@
 // Both shapes are handled by two entries for the same operator. The regexes
 // are tried in order, so the trailing-number forms are listed first.
 //
-// Each entry is (operator, regex, number_group_index or None).
+// Each entry is (operator, regex, number_group_index or None, bare_flag).
+//
+// The bare flag marks the plain "is", which is the weakest operator: it
+// appears inside fact phrases ("the payee is new"), so it must lose to every
+// other operator and to the explicit "is equal to", wherever they sit.
 export const OPERATOR_PATTERNS = [
   // "is one of" / "is none of" take a list on the value side.
   ['not_in', /\bis\s+none\s+of\b/i, null],
@@ -25,15 +29,27 @@ export const OPERATOR_PATTERNS = [
   ['is_missing', /\bis\s+missing\s+or\s+null\b/i, null],
   // Trailing-number boundaries: "60 minutes ago or less", "50000 Taka or more".
   // The unit may be a compound such as "minutes ago".
-  ['lte', /\b(-?\d[\d,]*)\s*(?:taka|tk)?\s*(?:(?:minutes?|min|hours?|hr)\s+ago|ago|minutes?|min|hours?|hr|taka)?\s+or\s+less\b/i, 1],
-  ['gte', /\b(-?\d[\d,]*)\s*(?:taka|tk)?\s*(?:(?:minutes?|min|hours?|hr)\s+ago|ago|minutes?|min|hours?|hr|taka)?\s+or\s+more\b/i, 1],
+  //
+  // The number may be negative ("-5 Taka or more"). A word boundary cannot
+  // sit in front of the minus sign, because "-" is not a word character and
+  // there is no boundary between a space and "-". The digit is therefore
+  // anchored on the left by a lookbehind instead.
+  ['lte', /(?<![\d])(-?\d[\d,]*)\s*(?:taka|tk)?\s*(?:(?:minutes?|min|hours?|hr)\s+ago|ago|minutes?|min|hours?|hr|taka)?\s+or\s+less\b/i, 1],
+  ['gte', /(?<![\d])(-?\d[\d,]*)\s*(?:taka|tk)?\s*(?:(?:minutes?|min|hours?|hr)\s+ago|ago|minutes?|min|hours?|hr|taka)?\s+or\s+more\b/i, 1],
   // Leading-word boundaries: "is at least 50000".
   ['gte', /\b(?:is\s+at\s+least|at\s+least|is\s+no\s+less\s+than|no\s+less\s+than)\s+(-?\d[\d,]*)/i, 1],
   ['lte', /\b(?:is\s+at\s+most|at\s+most|is\s+no\s+more\s+than|no\s+more\s+than)\s+(-?\d[\d,]*)/i, 1],
   ['gt', /\b(?:is\s+more\s+than|more\s+than)\s+(-?\d[\d,]*)/i, 1],
   ['lt', /\b(?:is\s+less\s+than|less\s+than)\s+(-?\d[\d,]*)/i, 1],
   // A bare "is" is eq. It must come last so longer phrases win.
-  ['eq', /\b(?:is\s+equal\s+to|equals|is)\b/i, null],
+  //
+  // The explicit form and the bare form are two entries, not one
+  // alternation: a single regex would only ever report the first match, and
+  // in "the payee is new is equal to the number 1" that is the bare "is",
+  // which is not the comparison operator. With two entries the explicit
+  // "is equal to" is found on its own and the bare "is" can be skipped.
+  ['eq', /\b(?:is\s+equal\s+to|equals)\b/i, null, false],
+  ['eq', /\bis\b(?!\s+equal\b)/i, null, true],
 ];
 
 /** A bare boolean fact: "the counterparty is new" -> eq true. */
@@ -123,11 +139,20 @@ export const BUILTIN_PHRASES = {
     /in\s+(?:their\s+)?home\s+(?:city|district|geo)/,
     /geo\s+is\s+home/,
     /(?:happened|occurred|made)\s+in\s+(?:the\s+)?home\s+(?:city|district)/,
+    /(?:the\s+)?home\s+(?:city|district|geo)\s+is\s+(?:the\s+)?geo/,
+    /geo\s+is\s+(?:the\s+)?home\s+(?:city|district)/,
+    /(?:the\s+)?geo\s+is\s+the\s+home\s+(?:city|district)/,
+    // "the geo is not equal to the home city" is the negation of
+    // txn.geo_is_home: the fact says whether the geo is the home geo, so
+    // the desk states the same thing by negating it.
+    /(?:the\s+)?geo\s+is\s+not\s+(?:equal\s+to\s+)?(?:the\s+)?home\s+(?:city|district|geo)/,
   ],
   'txn.amount_pct_of_monthly_avg': [
     /percentage\s+of\s+(?:the\s+)?monthly\s+average/,
     /percent\s+of\s+(?:the\s+)?monthly\s+average/,
     /amount\s+as\s+a\s+(?:percentage|percent)\s+of\s+(?:the\s+)?monthly\s+average/,
+    /(?:the\s+)?amount\s+(?:is\s+)?a\s+(?:percentage|percent)\s+of\s+(?:the\s+)?monthly\s+average/,
+    /percentage\s+of\s+(?:the\s+)?customer'?s?\s+monthly\s+average/,
   ],
   'counterparty.is_new': [
     /(?:it'?s|this\s+is)\s+a\s+transfer\s+to\s+a\s+payee\s+(?:they|this\s+customer|the\s+customer|he|she)\s+(?:has|have|had)\s+never\s+paid\s+before/,
@@ -152,6 +177,8 @@ export const BUILTIN_PHRASES = {
   'counterparty.mins_since_beneficiary_add': [
     /minutes\s+since\s+(?:the\s+customer\s+)?(?:last\s+)?added\s+(?:this\s+)?payee\s+as\s+(?:a\s+)?beneficiary/,
     /minutes\s+since\s+(?:the\s+)?beneficiary\s+was\s+added/,
+    /minutes\s+since\s+(?:the\s+)?(?:customer\s+)?(?:last\s+)?(?:added|adding)\s+(?:this\s+)?payee/,
+    /minutes\s+since\s+(?:the\s+)?payee\s+was\s+added\s+as\s+(?:a\s+)?beneficiary/,
   ],
 };
 
@@ -176,6 +203,21 @@ export const AGE_BAND_ALIASES = {
   '46 to 59': '46-59', 'aged 46 to 59': '46-59', '46-59': '46-59',
   '60 or more': '60+', 'aged 60 or more': '60+', '60 plus': '60+', '60+': '60+',
 };
+
+/**
+ * The age band spoken as an enum, not as a number.
+ *
+ * "aged 60 or more" is the published value "60+", not a comparison of the
+ * age band with 60. The numeric boundary operators must not fire on it, so
+ * the phrase is recognised before they are tried.
+ */
+export const AGE_BAND_PHRASES = [
+  /\b(?:aged\s+)?18\s*(?:to|-|–)\s*25\b/i,
+  /\b(?:aged\s+)?26\s*(?:to|-|–)\s*35\b/i,
+  /\b(?:aged\s+)?36\s*(?:to|-|–)\s*45\b/i,
+  /\b(?:aged\s+)?46\s*(?:to|-|–)\s*59\b/i,
+  /\b(?:aged\s+)?60\s*(?:\+|or\s+more|plus)\b/i,
+];
 
 export const RAIL_ALIASES = {
   npsb: 'NPSB', beftn: 'BEFTN', rtgs: 'RTGS', internal: 'INTERNAL',

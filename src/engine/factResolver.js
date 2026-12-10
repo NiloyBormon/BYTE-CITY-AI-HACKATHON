@@ -43,6 +43,22 @@ const normalise = (text) =>
     .replace(/\s+/g, ' ')
     .trim();
 
+/**
+ * The words of a phrase, with the possessives flattened.
+ *
+ * The desk says "the customer's age band", "the customer age band" and "the
+ * customer's own age band" for the same keyword, so the phrase is reduced to
+ * its words before it is compared. The apostrophe and the word after it are
+ * dropped: "the customer's age band" and "the customer age band" then have
+ * the same words.
+ */
+const wordsOf = (text) =>
+  normalise(text)
+    .replace(/[’']s\b/g, ' ')
+    .replace(/[’']/g, '')
+    .split(/[^a-z0-9%_+."-]+/)
+    .filter((word) => word.length > 0);
+
 const slug = (text) => {
   const out = String(text)
     .toLowerCase()
@@ -219,6 +235,12 @@ export const DIRECT_PATTERNS = {
   'f.small_card_10m': [
     /small\s+card\s+payments?[^,]*10\s+minutes?/,
     /10\s+minutes?[^,]*small\s+card\s+payments?/,
+    // "the number of card payments of the same card of at most 100 Taka in
+    // the 10 minutes before this one": the amount filter is what makes them
+    // small.
+    /card\s+payments?[^,]*at\s+most\s+100[^,]*10\s+minutes?/,
+    /at\s+most\s+100[^,]*10\s+minutes?[^,]*card/,
+    /card\s+payments?[^,]*100\s+taka[^,]*10\s+minutes?/,
   ],
 
   // --- cash family ---------------------------------------------------------
@@ -250,6 +272,12 @@ export const DIRECT_PATTERNS = {
     /(?:distinct\s+)?senders?[^,]*30\s+minutes?/,
     /30\s+minutes?[^,]*(?:distinct\s+)?senders?/,
     /other\s+accounts?[^,]*30\s+minutes?/,
+    // "the number of different accounts that sent money to the same payee
+    // account in the 30 minutes before this one"
+    /different\s+accounts?[^,]*sent\s+money[^,]*30\s+minutes?/,
+    /30\s+minutes?[^,]*different\s+accounts?[^,]*sent\s+money/,
+    /different\s+accounts?[^,]*sent\s+money\s+to\s+the\s+same\s+payee/,
+    /different\s+senders?[^,]*30\s+minutes?/,
   ],
   'f.payers_60m': [
     /payers?[^,]*60\s+minutes?/,
@@ -312,9 +340,15 @@ export const DIRECT_PATTERNS = {
     /previous\s+reset\s+method/,
   ],
   'f.new_device': [
-    /new\s+device/,
-    /newest\s+device/,
+    // The feature is the new device of the latest device change, so the
+    // phrase must carry device-change wording. A bare "new device" is the
+    // event field event.new_device_id instead.
+    /the\s+new\s+device\s+(?:of\s+the\s+latest\s+)?device\s+change/,
+    /the\s+newest\s+device/,
     /device\s+it\s+moved\s+to/,
+    /new\s+device\s+it\s+moved\s+to/,
+    /device\s+(?:the\s+account\s+)?moved\s+to/,
+    /latest\s+device\s+change/,
   ],
 };
 
@@ -331,19 +365,23 @@ export const EVENT_FIELD_PHRASES = {
   'event.customer.id': ["the customer id", "the customer's id"],
   'event.customer.segment': ['the customer segment', 'the segment',
     "the customer's segment", 'the customer type'],
-  'event.customer.age_band': ['the age band', "the customer's age band",
-    "the customer's age group"],
+  'event.customer.age_band': ['the age band', 'the age group', 'the age range',
+    'the customer age band'],
   'event.customer.account_age_days': ['the account age', 'the account age in days',
-    'how old the account is'],
+    'how old the account is', 'the days since the account was opened',
+    'the customer account age'],
   'event.customer.last_active_days': ['the days since the customer was last active',
-    'the last activity', 'days since last activity'],
+    'the last activity', 'days since last activity', 'the customer last active days',
+    'the days since the customer was active', 'the customer has been inactive',
+    'the customer was inactive', 'the customer has not been active',
+    'the days the customer has been inactive'],
   'event.customer.avg_monthly_out': ['the average monthly outgoing',
     'the average monthly spend', 'the monthly average',
     'the average monthly outgoing amount'],
   'event.customer.home_geo': ['the home city', 'the home district',
     "the customer's home city", 'the usual city', 'the usual district'],
   'event.counterparty.account_id': ['the payee account', 'the counterparty account',
-    'the recipient account', 'the payee'],
+    'the recipient account', 'the payee id', 'the payee account id'],
   'event.counterparty.bank': ["the payee's bank", 'the payee bank', 'the bank'],
   'event.counterparty.name': ["the payee's name", 'the payee name'],
   'event.counterparty.first_seen': ['the first seen date',
@@ -397,20 +435,42 @@ function matchDirect(phrase) {
   return null;
 }
 
+/**
+ * Match a phrase against the event-field surfaces.
+ *
+ * A surface matches when its words appear in the phrase in order, with any
+ * words allowed in between ("the customer age band" matches the surface "the
+ * age band"). The longest surface wins, so "the payee account" beats "the
+ * payee".
+ */
 function matchEventField(phrase) {
-  const p = normalise(phrase);
+  const words = wordsOf(phrase);
+  if (words.length === 0) return null;
+
   let best = null;
   let bestLen = 0;
   for (const [keyword, surfaces] of Object.entries(EVENT_FIELD_PHRASES)) {
     for (const surface of surfaces) {
-      const s = normalise(surface);
-      if (s && (p === s || p.includes(s)) && s.length > bestLen) {
+      const surfaceWords = wordsOf(surface);
+      if (surfaceWords.length === 0) continue;
+      if (!containsInOrder(words, surfaceWords)) continue;
+      if (surfaceWords.length > bestLen) {
         best = keyword;
-        bestLen = s.length;
+        bestLen = surfaceWords.length;
       }
     }
   }
   return best;
+}
+
+/** True when the needle's words appear in the haystack in order. */
+function containsInOrder(haystack, needle) {
+  let index = 0;
+  for (const word of haystack) {
+    if (word === needle[index]) index += 1;
+    if (index === needle.length) return true;
+  }
+  return false;
 }
 
 function matchBuiltin(phrase) {

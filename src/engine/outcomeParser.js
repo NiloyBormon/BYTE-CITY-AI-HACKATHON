@@ -42,7 +42,16 @@ const RE_STOP_TRUE =
   /\b(?:once\s+(?:that|this)\s+matches\s*,?\s*)?(?:,\s*)?(?:and\s+)?(?:don't|do\s+not|dont|never)\s+check\s+any\s+further\s+rules\b/gi;
 
 const RE_STOP_FALSE =
-  /(?:,\s*)?(?:and\s+)?\bkeep\s+checking\s+the\s+rest\b/gi;
+  /\b(?:once\s+(?:that|this)\s+matches\s*,?\s*)?(?:,\s*)?(?:and\s+)?\bkeep\s+checking\s+the\s+rest\b/gi;
+
+/**
+ * The lead-in the desk puts before the stop clause.
+ *
+ * "Once that matches, don't check any further rules" and "Once that matches,
+ * keep checking the rest" both carry it. When the outcome comes first, the
+ * lead-in is left at the end of the condition, so it is removed as well.
+ */
+const RE_STOP_LEADIN = /\b(?:once\s+(?:that|this)\s+matches|when\s+(?:that|this)\s+matches)\b[,.]?/gi;
 
 const LEADING_FILLER =
   /^(?:if|when|whenever|in\s+case\s+that|in\s+the\s+event\s+that|should|when\s+it\s+comes\s+to\s+that)\s+/i;
@@ -159,6 +168,11 @@ export function segment(text) {
 export function cleanCondition(text) {
   let body = normalise(text);
 
+  // The lead-in of the stop clause belongs to the outcome. When the outcome
+  // comes first it is left at the end of the condition, so it is removed
+  // before anything else.
+  body = body.replace(RE_STOP_LEADIN, ' ');
+
   // Everything from "then" onwards is the outcome clause. The stop and
   // freeze spans were already removed, so what is left of the tail is
   // connective and reason wording.
@@ -189,13 +203,45 @@ export function cleanCondition(text) {
  * "decline it as a suspicious payment" leaves "as a suspicious payment"
  * behind once the decision is removed. A reason phrase always starts with
  * "as", "with" or "for", and runs to the end of the clause.
+ *
+ * The LAST such word is the one that starts the tail. A condition may
+ * legitimately use "as" in the middle: "the amount as a percentage of the
+ * monthly average" is a fact phrase, and the first "as" must not be taken
+ * for the start of a reason.
  */
 function stripReasonTail(body) {
-  const match = body.match(/\s[,;:]?\s*\b(?:as|with|for)\b\s+\S.*$/i);
-  if (match === null) return body;
-  // Only strip it when it is at the end: a condition that legitimately
-  // mentions "as" mid-sentence must survive.
-  const index = match.index + match[0].length;
-  if (index !== body.length) return body;
-  return body.slice(0, match.index);
+  // Every place where the tail could start.
+  const candidates = [...body.matchAll(/\s[,;:]?\s*\b(?:as|with|for)\b\s+\S.*$/gi)];
+
+  for (let index = candidates.length - 1; index >= 0; index -= 1) {
+    const match = candidates[index];
+    const tail = match[0].trim();
+    // The tail must reach the end of the text and be a reason phrase: a few
+    // words, not a whole clause. A long tail is a condition that uses "as".
+    if (!isReasonPhrase(tail)) continue;
+    return body.slice(0, match.index);
+  }
+  return body;
+}
+
+/**
+ * True when the words look like the reason that trailed a decision.
+ *
+ * A reason is a short noun phrase: "as a suspicious payment", "as an account
+ * takeover", "with no fraud reason". It is not a clause of conditions.
+ */
+function isReasonPhrase(tail) {
+  const body = tail.replace(/^[,;:]?\s*/, '').trim();
+  if (!/^(?:as|with|for)\b/i.test(body)) return false;
+
+  // Count the words after the leading word. A reason names a fraud family in
+  // a handful of words.
+  const words = body.split(/\s+/).slice(1);
+  if (words.length === 0 || words.length > 6) return false;
+
+  // A tail that carries its own conditions is a condition, not a reason.
+  if (/\b(?:is|are|was|were)\b/i.test(body)) return false;
+  if (/\b(?:or|and)\b/i.test(body)) return false;
+
+  return true;
 }

@@ -36,6 +36,7 @@ import {
   RAIL_ALIASES,
   SEGMENT_ALIASES,
   AGE_BAND_ALIASES,
+  AGE_BAND_PHRASES,
   TYPED_NUMBER,
   TYPED_STRING,
   parseNumber,
@@ -48,7 +49,11 @@ const MAX_DEPTH = 12;
  * Facts whose value is a boolean, so a phrase that states them as a bare
  * predicate ("... has never paid before") reads as an equality against true.
  */
-const BOOLEAN_FACTS = new Set(['counterparty.is_new', 'counterparty.confirmed_fraud']);
+const BOOLEAN_FACTS = new Set([
+  'counterparty.is_new',
+  'counterparty.confirmed_fraud',
+  'txn.geo_is_home',
+]);
 
 export class ParseError extends Error {
   constructor(message) {
@@ -68,7 +73,10 @@ const normalise = (text) => text.replace(/\s+/g, ' ').trim();
 const OPERATOR_PHRASES = [
   // "60 minutes ago or less", "50000 Taka or more", "2 or more times".
   // The unit may be a compound such as "minutes ago".
-  /\b(?:-?\d[\d,]*)\s*(?:taka|tk)?\s*(?:(?:minutes?|min|hours?|hr)\s+ago|ago|minutes?|min|hours?|hr|taka)?\s+or\s+(?:more|less)\b/i,
+  //
+  // A word boundary cannot sit in front of a negative number, because "-"
+  // is not a word character. The digit is anchored by a lookbehind instead.
+  /(?<![\d])-?\d[\d,]*\s*(?:taka|tk)?\s*(?:(?:minutes?|min|hours?|hr)\s+ago|ago|minutes?|min|hours?|hr|taka)?\s+or\s+(?:more|less)\b/i,
   /\b(?:is\s+at\s+least|at\s+least|is\s+no\s+less\s+than|no\s+less\s+than)\b/i,
   /\b(?:is\s+at\s+most|at\s+most|is\s+no\s+more\s+than|no\s+more\s+than)\b/i,
   /\b(?:is\s+more\s+than|more\s+than|is\s+less\s+than|less\s+than)\b/i,
@@ -413,6 +421,20 @@ function parseClause(text, depth) {
 // ---------------------------------------------------------------- leaves
 
 /**
+ * True when the position sits before the window of a feature phrase.
+ *
+ * The desk describes a feature as "the number of card payments of the same
+ * card of at most 100 Taka in the 10 minutes before this one". The "at most
+ * 100 Taka" is a filter inside the description; the comparison comes after
+ * the window, as in "is 3 or more".
+ */
+function isBeforeWindow(text, index) {
+  const window = /\b\d+\s+minutes?\s+before\b/i.exec(text);
+  if (window === null) return false;
+  return index < window.index;
+}
+
+/**
  * Locate the operator phrase and split the clause around it.
  *
  * Returns [operator, factPhrase, valuePhrase] or null.
@@ -428,25 +450,74 @@ function parseClause(text, depth) {
  */
 function findOperator(text) {
   let best = null;
+  // Whether the best operator so far is the bare "is" form. A bare "is" is
+  // the weakest signal: it appears inside fact phrases ("the payee is new"),
+  // so any other operator beats it wherever it sits, and an explicit "is
+  // equal to" beats it even when it comes later in the clause.
+  let bestIsBare = false;
 
-  for (const [op, pattern, numGroup] of OPERATOR_PATTERNS) {
+  for (const [op, pattern, numGroup, isBare] of OPERATOR_PATTERNS) {
     const match = pattern.exec(text);
     if (match === null) continue;
 
+    // A bare "is" in front of a boolean predicate is not a comparison: "the
+    // payee is new" names a fact, it does not compare one. The clause is
+    // parsed as a bare boolean further down, so the "is" is skipped here and
+    // the whole phrase stays together.
+    //
+    // It is skipped when the predicate is the end of the clause, and also
+    // when an explicit comparison follows it: "the payee is new is equal to
+    // the number 1" compares the fact with a number, so the "is" that
+    // introduces the boolean is not the comparison operator.
+    if (isBare) {
+      const after = text.slice(match.index + match[0].length);
+      // The bare "is" has already been consumed, so the predicate is what
+      // follows it: "the payee is new" leaves " new".
+      const boolean = /^\s+(?:a\s+)?(new|unknown|missing|fraudulent|fraudster|known\s+fraudster)\b/i
+        .exec(after);
+      if (boolean !== null) {
+        const rest = after.slice(boolean[0].length).trim();
+        if (rest === '' || /^(?:is\s+equal|equals)\b/i.test(rest)) continue;
+      }
+    }
+
     if (best === null) {
       best = { op, match, numGroup };
+      bestIsBare = isBare === true;
       continue;
     }
     // A bare "is" is the weakest signal: it appears inside fact phrases
     // ("the payee is new"), so any other operator beats it wherever it sits.
-    if (op === 'eq' && best.op !== 'eq') continue;
-    if (best.op === 'eq' && op !== 'eq') {
+    if (isBare && !bestIsBare) continue;
+    if (bestIsBare && !isBare) {
+      best = { op, match, numGroup };
+      bestIsBare = false;
+      continue;
+    }
+    if (match.index === best.match.index && numGroup !== null && best.numGroup === null) {
       best = { op, match, numGroup };
       continue;
     }
+
+    // Two numeric operators compete. The desk puts a filter inside the fact
+    // description ("card payments of at most 100 Taka in the 10 minutes
+    // before this one") and the comparison after it ("is 3 or more"). The
+    // comparison is the one that comes after the window, so it wins whenever
+    // the other sits before the window.
+    if (numGroup !== null && best.numGroup !== null) {
+      const candidateAfterWindow = !isBeforeWindow(text, match.index);
+      const bestAfterWindow = !isBeforeWindow(text, best.match.index);
+      if (candidateAfterWindow && !bestAfterWindow) {
+        best = { op, match, numGroup };
+        continue;
+      }
+      if (bestAfterWindow && !candidateAfterWindow) {
+        // The other operator is the comparison; keep it.
+        continue;
+      }
+    }
+
     if (match.index < best.match.index) {
-      best = { op, match, numGroup };
-    } else if (match.index === best.match.index && numGroup !== null && best.numGroup === null) {
       best = { op, match, numGroup };
     }
   }
@@ -485,6 +556,11 @@ function findOperator(text) {
 function parseLeaf(text) {
   const trimmed = normalise(text).replace(/[.,]+$/, '').trim();
 
+  // An age band is a published enum, not a number. "aged 60 or more" is the
+  // value "60+", so the numeric boundary operators must not fire on it.
+  const ageBand = parseAgeBand(trimmed);
+  if (ageBand !== null) return ageBand;
+
   const found = findOperator(trimmed);
   if (found === null) {
     // No operator: a bare boolean fact, or an unrecognised phrase.
@@ -493,6 +569,14 @@ function parseLeaf(text) {
 
   const [op, factPhrase, valuePhrase, restPhrase] = found;
   if (!factPhrase && !restPhrase) throw new ParseError('no fact phrase');
+
+  // The geo compared against the home geo is the one boolean the keyword
+  // table gives a name to: txn.geo_is_home. It is read before the fact is
+  // resolved, because the joined phrase "the geo the home city" would
+  // otherwise resolve to the home geo itself and the comparison would be
+  // lost.
+  const geoHome = parseGeoHome(trimmed, op, factPhrase, valuePhrase);
+  if (geoHome !== null) return geoHome;
 
   // "is one of" / "is none of" take their list from the value side.
   if (op === 'in' || op === 'not_in' || op === 'contains_any') {
@@ -504,11 +588,103 @@ function parseLeaf(text) {
     return { fact: resolveFactPhrase(factPhrase, restPhrase), op, value: null };
   }
 
+  // A boolean predicate on the value side is the value true: "the payee is a
+  // confirmed fraudster" compares a boolean fact with true.
+  const booleanValue = booleanPredicateValue(valuePhrase);
+  if (booleanValue !== null) {
+    return { fact: resolveFactPhrase(factPhrase, restPhrase), op, value: booleanValue };
+  }
+
+  const fact = resolveFactPhrase(factPhrase, restPhrase);
+
+  // A boolean fact that is negated against something that is not a boolean
+  // is the fact being false: "the payee is not a confirmed fraudster" reads
+  // counterparty.confirmed_fraud, which is true when the payee is one.
+  if (op === 'neq' && BOOLEAN_FACTS.has(fact) && !/^(?:true|false)$/i.test(valuePhrase.trim())) {
+    return { fact, op: 'eq', value: false };
+  }
+
   return {
-    fact: resolveFactPhrase(factPhrase, restPhrase),
+    fact,
     op,
     value: parseValue(valuePhrase),
   };
+}
+
+/**
+ * Read a comparison between the geo and the home geo.
+ *
+ * "the geo is not equal to the home city" is txn.geo_is_home being false.
+ * "the geo is equal to the home city" is it being true. The keyword table
+ * has one fact for the pair, so the comparison is folded into it.
+ *
+ * Returns null when the clause is not about the geo and the home geo.
+ */
+function parseGeoHome(text, op, factPhrase, valuePhrase) {
+  if (op !== 'eq' && op !== 'neq') return null;
+
+  // The subject must be the geo of the transaction, not the home geo itself.
+  if (!/\bgeo\b/i.test(factPhrase)) return null;
+  if (/\bhome\s+(?:city|district|geo)\b/i.test(factPhrase)) return null;
+
+  // The value must be the home geo.
+  if (!/\bhome\s+(?:city|district|geo)\b/i.test(valuePhrase)) return null;
+
+  return { fact: 'txn.geo_is_home', op: 'eq', value: op === 'eq' };
+}
+
+/**
+ * The boolean a predicate names, or null when the text is not a predicate.
+ *
+ * "a confirmed fraudster", "a new payee", "an unknown payee" and "missing"
+ * are the words the desk uses for the boolean facts of the keyword table.
+ */
+function booleanPredicateValue(text) {
+  const body = text.trim().replace(/[.,]+$/, '').trim();
+  if (!body) return null;
+
+  const match = /^(?:is\s+|was\s+)?(?:a\s+|an\s+|the\s+)?(?:(confirmed|known)\s+)?(new|unknown|missing|fraudulent|fraudster)$/i
+    .exec(body);
+  if (match === null) return null;
+
+  const word = match[2].toLowerCase();
+  if (word === 'missing' || word === 'unknown') return false;
+  return true;
+}
+
+/**
+ * Parse a clause that names an age band.
+ *
+ * The desk says the age band in plain words ("aged 60 or more", "aged 18 to
+ * 25") or writes the published value ("26-35", "60+"). Both are the enum,
+ * so the clause is an equality against it and the numeric boundary operators
+ * never apply.
+ *
+ * Returns null when the clause is not about an age band.
+ */
+function parseAgeBand(text) {
+  const lower = text.toLowerCase();
+
+  // The clause must be about the age band, so a rule about an amount that
+  // happens to mention a band is not caught by it.
+  if (!/\bage\s+band\b/.test(lower) && !/\bage\s+group\b/.test(lower)
+    && !/\bage\s+range\b/.test(lower)) {
+    return null;
+  }
+
+  const keyword = resolveOrMissing(text);
+  if (!keyword.endsWith('customer.age_band')) return null;
+
+  for (const pattern of AGE_BAND_PHRASES) {
+    const match = pattern.exec(text);
+    if (match === null) continue;
+    const spoken = match[0].toLowerCase().replace(/\s+/g, ' ').trim();
+    const alias = AGE_BAND_ALIASES[spoken]
+      ?? AGE_BAND_ALIASES[spoken.replace(/^aged\s+/, '')];
+    if (alias !== undefined) return { fact: keyword, op: 'eq', value: alias };
+  }
+
+  return null;
 }
 
 /**
@@ -535,7 +711,12 @@ function parseBareFact(text) {
   if (boolean) {
     const factPhrase = text.slice(0, boolean.index).trim();
     const word = boolean[2].toLowerCase();
-    const keyword = resolveOrMissing(factPhrase);
+
+    // The whole phrase is tried first: "the payee is new" names
+    // counterparty.is_new, and only the text before the predicate names
+    // "the payee".
+    let keyword = resolveOrMissing(text);
+    if (keyword.startsWith(MISSING_PREFIX)) keyword = resolveOrMissing(factPhrase);
 
     if (word === 'new') {
       // "the payee is new" is counterparty.is_new; resolveFact handles the
@@ -555,6 +736,11 @@ function parseBareFact(text) {
   // counterparty.is_new, with no operator to read.
   const keyword = resolveOrMissing(text);
   if (BOOLEAN_FACTS.has(keyword)) {
+    return { fact: keyword, op: 'eq', value: true };
+  }
+
+  // "it happened in the home city" is txn.geo_is_home, which is true.
+  if (keyword === 'txn.geo_is_home') {
     return { fact: keyword, op: 'eq', value: true };
   }
 
@@ -587,6 +773,10 @@ function parseList(text) {
 function parseValue(text) {
   let body = text.trim().replace(/,+$/, '').trim();
   if (!body) return null;
+
+  // The desk may say how exact the match is: "the memo is exactly "Cash"".
+  // The word carries no value, so it is dropped before the value is read.
+  body = body.replace(/^(?:exactly|precisely|literally)\s+/i, '').trim();
 
   const typedNumber = TYPED_NUMBER.exec(body);
   if (typedNumber) return parseNumber(typedNumber[1]);
