@@ -6,8 +6,9 @@ Where the implementation stands against the spec, and what is still missing.
 
 ```
 $ npm test
-ℹ tests 148
-ℹ pass 148
+ℹ tests 206
+ℹ suites 50
+ℹ pass 206
 ℹ fail 0
 ```
 
@@ -43,6 +44,14 @@ p95          179.02 ms
 p99          180.88 ms
 slowest      181.68 ms
 ```
+
+The suite covers the two official documents. `tests/deskConventions.test.js`
+holds every wording convention of Rule Language §1.7 — the boundary words,
+the list phrases, the grouping phrases, the enums, the typed values, the
+outcome wording, and the reachability of every keyword of the §2 table by
+its meaning. `tests/problemStatement.test.js` holds the pipeline of
+Problem Statement §10.2, the hold capacity of §10.3, the verdicts of §10.4,
+the freeze of §10.5, and the response schema.
 
 ## Scoring dimensions
 
@@ -159,10 +168,16 @@ HOLD to avoid a timeout, and it does not name a code for "too slow". This
 should not happen in practice: the only slow path is the gap timer, which is
 capped at 6 s.
 
-**The compiler is permissive.** A rule that names a fact the keyword table
-does not know compiles to a missing fact rather than failing. This is the
-spec's own suggestion (§8.6.5), and it is safer than refusing to compile:
-an unreadable rule simply never matches.
+**The compiler is permissive about unknown facts.** A rule that names a fact
+the keyword table does not know compiles to a missing fact rather than
+failing. This is the spec's own suggestion (§8.6.5), and it is safer than
+refusing to compile: an unreadable rule simply never matches.
+
+It is not permissive about a ruleset that cannot work. If no rule of a
+ruleset can ever match, the ruleset is refused with `422 COMPILATION_FAILED`
+and the previous one stays in force. A ruleset that could never match
+would otherwise replace the working ruleset and approve everything without
+saying so.
 
 **Every judgement call is a live switch.** The nine §13 decisions and the
 operational defaults all live in `src/config.js`, and each one is read by the
@@ -173,10 +188,14 @@ behaviour the code does not implement.
 ## Known limits
 
 **The rule language is a parser, not a language model.** It handles the
-shapes the spec describes and the phrasings of §8.7. A hidden night that
+shapes the spec describes and the phrasings of §1.7. A hidden night that
 phrases a rule in a way the spec does not describe could fail to compile to
 the intended condition. The grammar is the thing to extend first if that
 happens.
+
+`tools/probe-wording.js` prints what a rule text compiles to, so a wording
+that goes wrong can be found by hand. `scripts/checkWordingLive.js` checks
+the same wordings against a running service.
 
 **The rule text of a `RULES_UPDATE` is compiled once and cached by hash.**
 The cache is per process and unbounded. It is not a problem at the scale of

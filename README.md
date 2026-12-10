@@ -50,7 +50,7 @@ Expected output ends with `== ALL CHECKS PASSED`.
 
 ### Checking a deployed service
 
-Four scripts talk to a running server over HTTP, so they check the
+Five scripts talk to a running server over HTTP, so they check the
 deployment and not just the code — the build, the start command, the port
 handling and the TLS termination in front of it:
 
@@ -67,9 +67,14 @@ node scripts/checkErrorsLive.js https://your-service.onrender.com
 
 node scripts/checkPlanLive.js https://your-service.onrender.com
 # every expectation written in the manual test plan
+
+node scripts/checkWordingLive.js https://your-service.onrender.com
+# the rule wordings of Rule Language §1.7: each case is a rule that an
+# earlier build of the compiler misread, so it never fired or fired on
+# the wrong fact
 ```
 
-All four exit non-zero when something does not match, so they can be pointed
+All five exit non-zero when something does not match, so they can be pointed
 at a deployed URL in CI as well.
 
 ### Checking it by hand

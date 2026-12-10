@@ -551,6 +551,13 @@ If you want one command that checks the whole service:
 ```bash
 node scripts/replayLive.js $URL
 node scripts/checkErrorsLive.js $URL
+node scripts/checkPlanLive.js $URL
+node scripts/checkWordingLive.js $URL
 ```
 
-Both print `PASS` per check and exit non-zero on any mismatch.
+All four print `PASS` per check and exit non-zero on any mismatch.
+
+`checkWordingLive.js` covers the rule wordings of Rule Language §1.7. Each
+of its cases is a rule that an earlier build of the compiler misread, so
+the rule never fired or fired on the wrong fact. It is the fastest way to
+tell whether a deploy picked up a compiler change.
