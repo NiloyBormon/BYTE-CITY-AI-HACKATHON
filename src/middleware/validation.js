@@ -7,6 +7,11 @@
  * "Each invalid test event has exactly one problem." (An invalid event (400)
  * changes no state, is not stored, and does not take its seq's turn; a 422
  * does take its seq's turn.)
+ *
+ * §7.2 to §7.7 say which fields each event carries and which of them are
+ * required. A field that is absent, or present with the value null, is a
+ * MISSING_FIELD; a field that carries the wrong type, an unknown enum, an
+ * impossible date or a malformed timestamp is an INVALID_FIELD.
  */
 
 import {
@@ -21,6 +26,7 @@ import {
   VERDICTS,
 } from '../engine/keywordRegistry.js';
 import { VALIDATION_ORDER } from '../config.js';
+import { isValidDate, isValidTimestamp } from '../utils/temporal.js';
 
 const isPlainObject = (value) =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -29,14 +35,15 @@ const isPositiveInteger = (value) => Number.isInteger(value) && value > 0;
 
 const isNonNegativeInteger = (value) => Number.isInteger(value) && value >= 0;
 
-const isTimestamp = (value) =>
-  typeof value === 'string' && Number.isFinite(Date.parse(value));
+const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 
 /**
- * Check the envelope: session_id, seq, type, ts.
+ * Check the envelope: session_id, seq, type, ts, received_at.
+ *
+ * §7.2 lists all five, and none of them may be null.
  */
 function validateEnvelope(event) {
-  if (!Object.prototype.hasOwnProperty.call(event, 'session_id')
+  if (!has(event, 'session_id')
       || event.session_id === null || event.session_id === undefined) {
     throw new ValidationError('MISSING_FIELD', 'session_id');
   }
@@ -44,7 +51,7 @@ function validateEnvelope(event) {
     throw new ValidationError('INVALID_FIELD', 'session_id');
   }
 
-  if (!Object.prototype.hasOwnProperty.call(event, 'seq')
+  if (!has(event, 'seq')
       || event.seq === null || event.seq === undefined) {
     throw new ValidationError('MISSING_FIELD', 'seq');
   }
@@ -52,7 +59,7 @@ function validateEnvelope(event) {
     throw new ValidationError('INVALID_FIELD', 'seq');
   }
 
-  if (!Object.prototype.hasOwnProperty.call(event, 'type')
+  if (!has(event, 'type')
       || event.type === null || event.type === undefined) {
     throw new ValidationError('MISSING_FIELD', 'type');
   }
@@ -60,12 +67,22 @@ function validateEnvelope(event) {
     throw new ValidationError('UNKNOWN_TYPE', String(event.type));
   }
 
-  if (!Object.prototype.hasOwnProperty.call(event, 'ts')
+  if (!has(event, 'ts')
       || event.ts === null || event.ts === undefined) {
     throw new ValidationError('MISSING_FIELD', 'ts');
   }
-  if (!isTimestamp(event.ts)) {
+  if (!isValidTimestamp(event.ts)) {
     throw new ValidationError('INVALID_FIELD', 'ts');
+  }
+
+  // received_at is part of the envelope of every event (§7.1, §7.2). No rule
+  // and no pipeline step reads it, but it is still a required field.
+  if (!has(event, 'received_at')
+      || event.received_at === null || event.received_at === undefined) {
+    throw new ValidationError('MISSING_FIELD', 'received_at');
+  }
+  if (!isValidTimestamp(event.received_at)) {
+    throw new ValidationError('INVALID_FIELD', 'received_at');
   }
 }
 
@@ -76,12 +93,6 @@ function validateEnvelope(event) {
 function validateTypeSpecific(event) {
   const type = event.type;
 
-  if (Object.prototype.hasOwnProperty.call(event, 'received_at')
-      && event.received_at !== null && event.received_at !== undefined
-      && !isTimestamp(event.received_at)) {
-    throw new ValidationError('INVALID_FIELD', 'received_at');
-  }
-
   for (const field of REQUIRED_FIELDS[type] ?? []) {
     const value = event[field];
     if (value === undefined || value === null) {
@@ -90,23 +101,7 @@ function validateTypeSpecific(event) {
   }
 
   if (type === 'SESSION_START') {
-    const config = event.config;
-    if (!isPlainObject(config)) {
-      throw new ValidationError('INVALID_FIELD', 'config');
-    }
-    if (config.accounts !== undefined && !Array.isArray(config.accounts)) {
-      throw new ValidationError('INVALID_FIELD', 'config.accounts');
-    }
-    if (config.hold_capacity_per_hour !== undefined
-        && !isNonNegativeInteger(config.hold_capacity_per_hour)) {
-      throw new ValidationError('INVALID_FIELD', 'hold_capacity_per_hour');
-    }
-    if (config.gap_timeout_ms !== undefined && !isNonNegativeInteger(config.gap_timeout_ms)) {
-      throw new ValidationError('INVALID_FIELD', 'gap_timeout_ms');
-    }
-    if (config.rules !== undefined && !isPlainObject(config.rules)) {
-      throw new ValidationError('INVALID_FIELD', 'config.rules');
-    }
+    validateSessionConfig(event.config);
     return;
   }
 
@@ -132,27 +127,7 @@ function validateTypeSpecific(event) {
     if (!isPlainObject(event.customer)) {
       throw new ValidationError('INVALID_FIELD', 'customer');
     }
-    const customer = event.customer;
-    if (customer.segment !== undefined && customer.segment !== null
-        && !SEGMENTS.includes(customer.segment)) {
-      throw new ValidationError('INVALID_FIELD', 'customer.segment');
-    }
-    if (customer.age_band !== undefined && customer.age_band !== null
-        && !AGE_BANDS.includes(customer.age_band)) {
-      throw new ValidationError('INVALID_FIELD', 'customer.age_band');
-    }
-    if (customer.account_age_days !== undefined && customer.account_age_days !== null
-        && !isNonNegativeInteger(customer.account_age_days)) {
-      throw new ValidationError('INVALID_FIELD', 'customer.account_age_days');
-    }
-    if (customer.last_active_days !== undefined && customer.last_active_days !== null
-        && !isNonNegativeInteger(customer.last_active_days)) {
-      throw new ValidationError('INVALID_FIELD', 'customer.last_active_days');
-    }
-    if (customer.avg_monthly_out !== undefined && customer.avg_monthly_out !== null
-        && !isNonNegativeInteger(customer.avg_monthly_out)) {
-      throw new ValidationError('INVALID_FIELD', 'customer.avg_monthly_out');
-    }
+    validateCustomer(event.customer);
   }
 
   if (event.amount !== undefined && event.amount !== null && !isPositiveInteger(event.amount)) {
@@ -173,19 +148,190 @@ function validateTypeSpecific(event) {
     throw new ValidationError('INVALID_FIELD', 'success');
   }
 
-  if (event.counterparty !== undefined && event.counterparty !== null
-      && !isPlainObject(event.counterparty)) {
-    throw new ValidationError('INVALID_FIELD', 'counterparty');
+  if (event.counterparty !== undefined && event.counterparty !== null) {
+    if (!isPlainObject(event.counterparty)) {
+      throw new ValidationError('INVALID_FIELD', 'counterparty');
+    }
+    validateCounterparty(event.counterparty);
   }
 
-  if (event.beneficiary !== undefined && event.beneficiary !== null
-      && !isPlainObject(event.beneficiary)) {
-    throw new ValidationError('INVALID_FIELD', 'beneficiary');
+  if (event.beneficiary !== undefined && event.beneficiary !== null) {
+    if (!isPlainObject(event.beneficiary)) {
+      throw new ValidationError('INVALID_FIELD', 'beneficiary');
+    }
+    validateBeneficiary(event.beneficiary);
   }
 
-  if (event.merchant !== undefined && event.merchant !== null
-      && !isPlainObject(event.merchant)) {
-    throw new ValidationError('INVALID_FIELD', 'merchant');
+  if (event.merchant !== undefined && event.merchant !== null) {
+    if (!isPlainObject(event.merchant)) {
+      throw new ValidationError('INVALID_FIELD', 'merchant');
+    }
+  }
+}
+
+/**
+ * Check the customer block of §7.5.
+ *
+ * id is required. The rest of the profile is optional, but when it is there
+ * it must carry a value the spec defines: an enum member, a whole number of
+ * days, or a string.
+ */
+function validateCustomer(customer) {
+  if (!has(customer, 'id')
+      || customer.id === null || customer.id === undefined) {
+    throw new ValidationError('MISSING_FIELD', 'customer.id');
+  }
+  if (typeof customer.id !== 'string') {
+    throw new ValidationError('INVALID_FIELD', 'customer.id');
+  }
+
+  // segment is one of the six published values. A null segment is not one of
+  // them: §8.4 says a field present with the value null is a MISSING_FIELD.
+  if (has(customer, 'segment')) {
+    if (customer.segment === null || customer.segment === undefined) {
+      throw new ValidationError('MISSING_FIELD', 'customer.segment');
+    }
+    if (!SEGMENTS.includes(customer.segment)) {
+      throw new ValidationError('INVALID_FIELD', 'customer.segment');
+    }
+  }
+
+  if (has(customer, 'age_band')) {
+    if (customer.age_band === null || customer.age_band === undefined) {
+      throw new ValidationError('MISSING_FIELD', 'customer.age_band');
+    }
+    if (!AGE_BANDS.includes(customer.age_band)) {
+      throw new ValidationError('INVALID_FIELD', 'customer.age_band');
+    }
+  }
+
+  for (const field of ['account_age_days', 'last_active_days', 'avg_monthly_out']) {
+    if (!has(customer, field)) continue;
+    const value = customer[field];
+    if (value === null || value === undefined) {
+      throw new ValidationError('MISSING_FIELD', `customer.${field}`);
+    }
+    if (!isNonNegativeInteger(value)) {
+      throw new ValidationError('INVALID_FIELD', `customer.${field}`);
+    }
+  }
+
+  if (has(customer, 'home_geo')) {
+    if (customer.home_geo === null || customer.home_geo === undefined) {
+      throw new ValidationError('MISSING_FIELD', 'customer.home_geo');
+    }
+    if (typeof customer.home_geo !== 'string') {
+      throw new ValidationError('INVALID_FIELD', 'customer.home_geo');
+    }
+  }
+}
+
+/**
+ * Check the counterparty block of §7.6.
+ *
+ * first_seen is "a date or null", and "the key itself is required": a
+ * transfer without the key is a MISSING_FIELD, while a transfer whose
+ * first_seen is null is perfectly valid.
+ */
+function validateCounterparty(counterparty) {
+  if (!has(counterparty, 'first_seen')) {
+    throw new ValidationError('MISSING_FIELD', 'counterparty.first_seen');
+  }
+
+  const value = counterparty.first_seen;
+  // null is the one allowed value: it means the customer never paid this
+  // payee before.
+  if (value !== null && !isValidDate(value)) {
+    throw new ValidationError('INVALID_FIELD', 'counterparty.first_seen');
+  }
+
+  for (const field of ['account_id', 'bank', 'name']) {
+    if (!has(counterparty, field)) continue;
+    const value = counterparty[field];
+    if (value === null || value === undefined) {
+      throw new ValidationError('MISSING_FIELD', `counterparty.${field}`);
+    }
+    if (typeof value !== 'string') {
+      throw new ValidationError('INVALID_FIELD', `counterparty.${field}`);
+    }
+  }
+}
+
+/** Check the beneficiary block of §7.6. */
+function validateBeneficiary(beneficiary) {
+  if (has(beneficiary, 'account_id')) {
+    const value = beneficiary.account_id;
+    if (value === null || value === undefined) {
+      throw new ValidationError('MISSING_FIELD', 'beneficiary.account_id');
+    }
+    if (typeof value !== 'string') {
+      throw new ValidationError('INVALID_FIELD', 'beneficiary.account_id');
+    }
+  }
+}
+
+/**
+ * Check the session config of §7.7.
+ *
+ * night_start, night_end, hold_capacity_per_hour, gap_timeout_ms, accounts
+ * and rules are all required. The night is described by its two timestamps,
+ * the analysts' capacity and the gap timeout, so none of them may be
+ * missing.
+ */
+function validateSessionConfig(config) {
+  if (config === undefined || config === null) {
+    throw new ValidationError('MISSING_FIELD', 'config');
+  }
+  if (!isPlainObject(config)) {
+    throw new ValidationError('INVALID_FIELD', 'config');
+  }
+
+  for (const field of ['night_start', 'night_end', 'hold_capacity_per_hour',
+    'gap_timeout_ms', 'accounts', 'rules']) {
+    if (!has(config, field)
+        || config[field] === null || config[field] === undefined) {
+      throw new ValidationError('MISSING_FIELD', `config.${field}`);
+    }
+  }
+
+  if (!isValidTimestamp(config.night_start)) {
+    throw new ValidationError('INVALID_FIELD', 'config.night_start');
+  }
+  if (!isValidTimestamp(config.night_end)) {
+    throw new ValidationError('INVALID_FIELD', 'config.night_end');
+  }
+
+  if (!isNonNegativeInteger(config.hold_capacity_per_hour)) {
+    throw new ValidationError('INVALID_FIELD', 'config.hold_capacity_per_hour');
+  }
+  if (!isNonNegativeInteger(config.gap_timeout_ms)) {
+    throw new ValidationError('INVALID_FIELD', 'config.gap_timeout_ms');
+  }
+
+  if (!Array.isArray(config.accounts)) {
+    throw new ValidationError('INVALID_FIELD', 'config.accounts');
+  }
+  for (const account of config.accounts) {
+    if (!isPlainObject(account)) {
+      throw new ValidationError('INVALID_FIELD', 'config.accounts[]');
+    }
+    for (const field of ['account_id', 'customer_id', 'balance']) {
+      if (!has(account, field)
+          || account[field] === null || account[field] === undefined) {
+        throw new ValidationError('MISSING_FIELD', `config.accounts[].${field}`);
+      }
+    }
+    if (typeof account.account_id !== 'string'
+        || typeof account.customer_id !== 'string') {
+      throw new ValidationError('INVALID_FIELD', 'config.accounts[]');
+    }
+    if (!isNonNegativeInteger(account.balance)) {
+      throw new ValidationError('INVALID_FIELD', 'config.accounts[].balance');
+    }
+  }
+
+  if (!isPlainObject(config.rules)) {
+    throw new ValidationError('INVALID_FIELD', 'config.rules');
   }
 }
 

@@ -20,7 +20,7 @@ describe('the decision pipeline, step by step', () => {
     const app = makeApp();
     await post(app, sessionStart('S-1'));
     const response = await post(app, {
-      session_id: 'S-1', seq: 2, ts: '2026-12-10T23:00:00+06:00', type: 'REMITTANCE_IN',
+      session_id: 'S-1', seq: 2, ts: '2026-12-10T23:00:00+06:00', received_at: '2026-12-10T23:00:00+06:00', type: 'REMITTANCE_IN',
       customer: { ...CUSTOMER }, account_id: 'A-1', amount: 20000, source_country: 'AE',
     });
 
@@ -103,7 +103,7 @@ describe('money in and money out', () => {
     }));
     await post(app, transfer('S-1', 2, { amount: 5000 }));
     const credit = await post(app, {
-      session_id: 'S-1', seq: 3, ts: '2026-12-10T23:05:00+06:00', type: 'SALARY_CREDIT',
+      session_id: 'S-1', seq: 3, ts: '2026-12-10T23:05:00+06:00', received_at: '2026-12-10T23:05:00+06:00', type: 'SALARY_CREDIT',
       customer: { ...CUSTOMER }, account_id: 'A-1', amount: 30000, source: 'ACME',
     });
 
@@ -162,6 +162,7 @@ describe('money in and money out', () => {
 
     await post(app, {
       session_id: 'S-1', seq: 4, ts: '2026-12-10T23:10:00+06:00',
+      received_at: '2026-12-10T23:10:00+06:00',
       type: 'ANALYST_VERDICT', ref_seq: 2, verdict: 'LEGIT',
     });
 
@@ -201,6 +202,7 @@ describe('hold capacity', () => {
     // Resolving the first hold does not give the capacity back.
     await post(app, {
       session_id: 'S-1', seq: 4, ts: '2026-12-10T23:10:00+06:00',
+      received_at: '2026-12-10T23:10:00+06:00',
       type: 'ANALYST_VERDICT', ref_seq: 2, verdict: 'FRAUD',
     });
     const third = await post(app, transfer('S-1', 5, { amount: 1000 }));
@@ -249,6 +251,7 @@ describe('analyst verdicts', () => {
     await post(app, transfer('S-1', 2, { amount: 5000 }));
     const verdict = await post(app, {
       session_id: 'S-1', seq: 3, ts: '2026-12-10T23:10:00+06:00',
+      received_at: '2026-12-10T23:10:00+06:00',
       type: 'ANALYST_VERDICT', ref_seq: 2, verdict: 'FRAUD',
     });
     assert.equal(verdict.body.decision, 'ACK');
@@ -271,12 +274,13 @@ describe('analyst verdicts', () => {
     await post(app, transfer('S-1', 2, { amount: 5000 }));
     await post(app, {
       session_id: 'S-1', seq: 3, ts: '2026-12-10T23:10:00+06:00',
+      received_at: '2026-12-10T23:10:00+06:00',
       type: 'ANALYST_VERDICT', ref_seq: 2, verdict: 'FRAUD',
     });
 
     // A rule that reads confirmed_fraud now matches.
     await post(app, {
-      session_id: 'S-1', seq: 4, ts: '2026-12-10T23:11:00+06:00', type: 'RULES_UPDATE',
+      session_id: 'S-1', seq: 4, ts: '2026-12-10T23:11:00+06:00', received_at: '2026-12-10T23:11:00+06:00', type: 'RULES_UPDATE',
       rules: ruleset('R-2', [{
         id: 'R-FRAUD', priority: 10, enabled: true,
         text: 'If the payee is a confirmed fraudster, then decline it as mule activity.',
@@ -293,6 +297,7 @@ describe('analyst verdicts', () => {
     await post(app, transfer('S-1', 2, { amount: 5000 }));
     await post(app, {
       session_id: 'S-1', seq: 3, ts: '2026-12-10T23:10:00+06:00',
+      received_at: '2026-12-10T23:10:00+06:00',
       type: 'ANALYST_VERDICT', ref_seq: 2, verdict: 'FRAUD',
     });
     const after = await post(app, transfer('S-1', 4, { amount: 100 }));
@@ -313,10 +318,12 @@ describe('analyst verdicts', () => {
     await post(app, transfer('S-1', 2, { amount: 5000 }));
     await post(app, {
       session_id: 'S-1', seq: 3, ts: '2026-12-10T23:10:00+06:00',
+      received_at: '2026-12-10T23:10:00+06:00',
       type: 'ANALYST_VERDICT', ref_seq: 2, verdict: 'FRAUD',
     });
     await post(app, {
       session_id: 'S-1', seq: 4, ts: '2026-12-10T23:11:00+06:00',
+      received_at: '2026-12-10T23:11:00+06:00',
       type: 'ANALYST_VERDICT', ref_seq: 2, verdict: 'FRAUD',
     });
     const after = await post(app, transfer('S-1', 5, { amount: 100 }));

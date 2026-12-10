@@ -35,8 +35,13 @@ const start = (sessionId, config = {}) => ({
   session_id: sessionId,
   seq: 1,
   ts: '2026-12-10T22:30:00+06:00',
+  received_at: '2026-12-10T22:30:00+06:00',
   type: 'SESSION_START',
   config: {
+    night_start: '2026-12-10T22:30:00+06:00',
+  night_end: '2026-12-11T04:00:00+06:00',
+  hold_capacity_per_hour: 50,
+  gap_timeout_ms: 1500,
     accounts: [{ account_id: 'A-1', customer_id: 'C-1', balance: 80000 }],
     rules: { version: 'R-1', default: { decision: 'APPROVE', reason: 'NONE' }, rules: [] },
     ...config,
@@ -44,10 +49,10 @@ const start = (sessionId, config = {}) => ({
 });
 
 const xfer = (sessionId, seq, amount, ts, extra = {}) => ({
-  session_id: sessionId, seq, ts, type: 'TRANSFER',
-  account_id: 'A-1', customer: { id: 'C-1' }, amount,
+  session_id: sessionId, seq, ts, received_at: ts, type: 'TRANSFER',
+  account_id: 'A-1', customer: { id: 'C-1', segment: 'SALARIED', age_band: '26-35' }, amount,
   rail: 'NPSB', device_id: 'D-1', geo: 'Dhaka',
-  counterparty: { account_id: 'X-1', name: 'Shop' },
+  counterparty: { account_id: 'X-1', bank: 'Eastern Bank', name: 'Shop', first_seen: null },
   ...extra,
 });
 
@@ -55,7 +60,9 @@ const xfer = (sessionId, seq, amount, ts, extra = {}) => ({
 
 await post(start('PLAN-DEC'));
 const ack = await post({
-  session_id: 'PLAN-DEC', seq: 2, ts: '2026-12-10T22:31:00+06:00', type: 'LOGIN',
+  session_id: 'PLAN-DEC', seq: 2, ts: '2026-12-10T22:31:00+06:00',
+  received_at: '2026-12-10T22:31:00+06:00',
+  type: 'LOGIN',
   customer: { id: 'C-1' }, device_id: 'D-1', geo: 'Dhaka', success: true,
 });
 check('ACK for a non-money event',
@@ -69,7 +76,9 @@ check('APPROVE debits the sender (balance_after 75000)',
   approve.body);
 
 const salary = await post({
-  session_id: 'PLAN-DEC', seq: 4, ts: '2026-12-10T22:33:00+06:00', type: 'SALARY_CREDIT',
+  session_id: 'PLAN-DEC', seq: 4, ts: '2026-12-10T22:33:00+06:00',
+  received_at: '2026-12-10T22:33:00+06:00',
+  type: 'SALARY_CREDIT',
   account_id: 'A-1', customer: { id: 'C-1' }, amount: 20000, source: 'ACME Corp',
 });
 check('money in is credited (balance_after 95000)',
@@ -102,7 +111,9 @@ check('a conflicting payload is 409 PAYLOAD_MISMATCH',
 
 await post(start('PLAN-ORDER', { gap_timeout_ms: 1500 }));
 const skipped = await post({
-  session_id: 'PLAN-ORDER', seq: 5, ts: '2026-12-10T22:36:00+06:00', type: 'SIM_SWAP',
+  session_id: 'PLAN-ORDER', seq: 5, ts: '2026-12-10T22:36:00+06:00',
+  received_at: '2026-12-10T22:36:00+06:00',
+  type: 'SIM_SWAP',
   customer: { id: 'C-1' },
 });
 check('a missing seq is skipped and the next one is processed',
@@ -110,7 +121,9 @@ check('a missing seq is skipped and the next one is processed',
   skipped.body);
 
 const late = await post({
-  session_id: 'PLAN-ORDER', seq: 4, ts: '2026-12-10T22:34:00+06:00', type: 'LOGIN',
+  session_id: 'PLAN-ORDER', seq: 4, ts: '2026-12-10T22:34:00+06:00',
+  received_at: '2026-12-10T22:34:00+06:00',
+  type: 'LOGIN',
   customer: { id: 'C-1' }, device_id: 'D-1', geo: 'Dhaka', success: true,
 });
 check('a late arrival of a skipped seq is 409 STALE_SEQ',
@@ -131,15 +144,21 @@ await post(start('PLAN-RULE', {
   },
 }));
 await post({
-  session_id: 'PLAN-RULE', seq: 2, ts: '2026-12-10T22:32:00+06:00', type: 'LOGIN',
+  session_id: 'PLAN-RULE', seq: 2, ts: '2026-12-10T22:32:00+06:00',
+  received_at: '2026-12-10T22:32:00+06:00',
+  type: 'LOGIN',
   customer: { id: 'C-1' }, device_id: 'D-1', geo: 'Dhaka', success: false,
 });
 await post({
-  session_id: 'PLAN-RULE', seq: 3, ts: '2026-12-10T22:33:00+06:00', type: 'LOGIN',
+  session_id: 'PLAN-RULE', seq: 3, ts: '2026-12-10T22:33:00+06:00',
+  received_at: '2026-12-10T22:33:00+06:00',
+  type: 'LOGIN',
   customer: { id: 'C-1' }, device_id: 'D-1', geo: 'Dhaka', success: false,
 });
 await post({
-  session_id: 'PLAN-RULE', seq: 4, ts: '2026-12-10T22:34:00+06:00', type: 'SIM_SWAP',
+  session_id: 'PLAN-RULE', seq: 4, ts: '2026-12-10T22:34:00+06:00',
+  received_at: '2026-12-10T22:34:00+06:00',
+  type: 'SIM_SWAP',
   customer: { id: 'C-1' },
 });
 const hold = await post(xfer('PLAN-RULE', 5, 15000, '2026-12-10T22:35:00+06:00', {
@@ -168,7 +187,9 @@ check('the facts hold the two features the rule read',
 
 // The freeze rule.
 await post({
-  session_id: 'PLAN-RULE', seq: 6, ts: '2026-12-10T22:36:00+06:00', type: 'RULES_UPDATE',
+  session_id: 'PLAN-RULE', seq: 6, ts: '2026-12-10T22:36:00+06:00',
+  received_at: '2026-12-10T22:36:00+06:00',
+  type: 'RULES_UPDATE',
   rules: {
     version: 'R-2',
     default: { decision: 'APPROVE', reason: 'NONE' },
@@ -193,7 +214,9 @@ check('a frozen account declines money out with ACCOUNT_FROZEN',
   frozen.body);
 
 const credit = await post({
-  session_id: 'PLAN-RULE', seq: 9, ts: '2026-12-10T22:39:00+06:00', type: 'SALARY_CREDIT',
+  session_id: 'PLAN-RULE', seq: 9, ts: '2026-12-10T22:39:00+06:00',
+  received_at: '2026-12-10T22:39:00+06:00',
+  type: 'SALARY_CREDIT',
   account_id: 'A-1', customer: { id: 'C-1' }, amount: 5000, source: 'ACME Corp',
 });
 check('money in is still credited into a frozen account',
@@ -242,6 +265,7 @@ await post(start('PLAN-VERD', { rules: SUSPICIOUS }));
 await post(xfer('PLAN-VERD', 2, 5000, '2026-12-10T22:31:00+06:00'));
 const legit = await post({
   session_id: 'PLAN-VERD', seq: 3, ts: '2026-12-10T22:40:00+06:00',
+  received_at: '2026-12-10T22:40:00+06:00',
   type: 'ANALYST_VERDICT', ref_seq: 2, verdict: 'LEGIT',
 });
 check('a LEGIT verdict is acknowledged', legit.body.decision === 'ACK', legit.body);
@@ -253,6 +277,7 @@ check('the held transfer reserved the money (balance 75000)',
   held.body);
 await post({
   session_id: 'PLAN-VERD2', seq: 3, ts: '2026-12-10T22:40:00+06:00',
+  received_at: '2026-12-10T22:40:00+06:00',
   type: 'ANALYST_VERDICT', ref_seq: 2, verdict: 'FRAUD',
 });
 const afterFraud = await post(xfer('PLAN-VERD2', 4, 100, '2026-12-10T22:41:00+06:00'));
@@ -272,7 +297,9 @@ check('session B spends 1000 and never saw A (balance 79000)',
   fromB.body.balance_after === 79000, fromB.body.balance_after);
 
 await post({
-  session_id: 'PLAN-ISO-A', seq: 3, ts: '2026-12-10T22:32:00+06:00', type: 'RULES_UPDATE',
+  session_id: 'PLAN-ISO-A', seq: 3, ts: '2026-12-10T22:32:00+06:00',
+  received_at: '2026-12-10T22:32:00+06:00',
+  type: 'RULES_UPDATE',
   rules: {
     version: 'R-2',
     default: { decision: 'APPROVE', reason: 'NONE' },
@@ -291,7 +318,9 @@ check("A's new rule does not apply in B (APPROVE, balance 73000)",
 
 await post(start('PLAN-RU'));
 await post({
-  session_id: 'PLAN-RU', seq: 2, ts: '2026-12-10T22:31:00+06:00', type: 'RULES_UPDATE',
+  session_id: 'PLAN-RU', seq: 2, ts: '2026-12-10T22:31:00+06:00',
+  received_at: '2026-12-10T22:31:00+06:00',
+  type: 'RULES_UPDATE',
   rules: {
     version: 'R-2',
     default: { decision: 'APPROVE', reason: 'NONE' },
@@ -307,10 +336,17 @@ check('the new ruleset applies to the events that follow',
   && JSON.stringify(afterUpdate.body.matched_rules) === '["R-NEW"]',
   afterUpdate.body);
 
-const broken = await post({
-  session_id: 'PLAN-RU', seq: 4, ts: '2026-12-10T22:33:00+06:00', type: 'RULES_UPDATE',
+// A rule that names something the keyword table does not define reads a
+// missing fact (Rule Language §1.6 item 5). It is a valid rule: it compiles,
+// and it simply never matches. The previous ruleset is therefore replaced by
+// a ruleset whose only rule cannot match, and the transfer falls through to
+// the default.
+const missingFact = await post({
+  session_id: 'PLAN-RU', seq: 4, ts: '2026-12-10T22:33:00+06:00',
+  received_at: '2026-12-10T22:33:00+06:00',
+  type: 'RULES_UPDATE',
   rules: {
-    version: 'R-BROKEN',
+    version: 'R-MISSING-FACT',
     default: { decision: 'APPROVE', reason: 'NONE' },
     rules: [{
       id: 'R-X', priority: 10, enabled: true,
@@ -318,13 +354,40 @@ const broken = await post({
     }],
   },
 });
-check('a rule that cannot be compiled is still acknowledged',
-  broken.body.decision === 'ACK', broken.body);
+check('a rule that reads a missing fact compiles and is acknowledged',
+  missingFact.status === 200 && missingFact.body.decision === 'ACK',
+  missingFact.body);
 
-const stillInForce = await post(xfer('PLAN-RU', 5, 6000, '2026-12-10T22:34:00+06:00'));
+const neverMatches = await post(xfer('PLAN-RU', 5, 6000, '2026-12-10T22:34:00+06:00'));
+check('a rule that reads a missing fact never matches',
+  neverMatches.body.decision === 'APPROVE'
+  && JSON.stringify(neverMatches.body.matched_rules) === '[]',
+  neverMatches.body);
+
+// A ruleset whose English cannot be turned into a rule at all is answered
+// with 422 (Rule Language §1.8), and the previous ruleset stays in force.
+const broken = await post({
+  session_id: 'PLAN-RU', seq: 6, ts: '2026-12-10T22:35:00+06:00',
+  received_at: '2026-12-10T22:35:00+06:00',
+  type: 'RULES_UPDATE',
+  rules: {
+    version: 'R-BROKEN',
+    default: { decision: 'APPROVE', reason: 'NONE' },
+    rules: [{
+      id: 'R-Y', priority: 10, enabled: true,
+      text: 'The desk never says anything like this.',
+    }],
+  },
+});
+check('a ruleset that cannot be compiled is 422 COMPILATION_FAILED',
+  broken.status === 422
+  && JSON.stringify(broken.body) === '{"error":"COMPILATION_FAILED"}',
+  broken.body);
+
+const stillInForce = await post(xfer('PLAN-RU', 7, 6000, '2026-12-10T22:36:00+06:00'));
 check('the previous ruleset stays in force after a broken update',
-  stillInForce.body.decision === 'DECLINE'
-  && JSON.stringify(stillInForce.body.matched_rules) === '["R-NEW"]',
+  stillInForce.body.decision === 'APPROVE'
+  && JSON.stringify(stillInForce.body.matched_rules) === '[]',
   stillInForce.body);
 
 console.log('');

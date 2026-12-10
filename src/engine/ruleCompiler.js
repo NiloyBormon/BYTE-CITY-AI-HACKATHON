@@ -14,9 +14,7 @@
  * the expected facts.
  */
 
-import { STRICT_COMPILATION } from '../config.js';
 import { DECISIONS, REASON_CODES } from './keywordRegistry.js';
-import { MISSING_PREFIX } from './factResolver.js';
 import { parseCondition, ParseError } from './conditionParser.js';
 import { segment } from './outcomeParser.js';
 import { hashValue } from '../utils/canonicalJson.js';
@@ -52,49 +50,33 @@ export function collectFacts(node, into) {
  *
  * A rule that reads only facts the keyword table does not know names a fact
  * that is always missing, and a missing fact is false for every operator
- * except is_missing. Such a rule never matches, so a ruleset made only of
- * them would approve everything without saying so.
+ * except is_missing. Such a rule never matches.
+ *
+ * Rule Language §1.6 item 5 says a rule that mentions something the table
+ * does not define reads a missing fact, so this is a rule the engine can run
+ * and not a ruleset that fails to compile.
  */
-function canEverMatch(node) {
-  if (node === null || typeof node !== 'object') return false;
-  if (Array.isArray(node.all)) {
-    // Every branch must be able to be true.
-    return node.all.length === 0 || node.all.every(canEverMatch);
-  }
-  if (Array.isArray(node.any)) {
-    // One branch that can be true is enough.
-    return node.any.some(canEverMatch);
-  }
-  if (node.not !== undefined) {
-    // "it is not the case that X" is true when X is false, which is the
-    // normal case, so a negation of an unreadable fact can still match.
-    return true;
-  }
-  if (typeof node.fact !== 'string') return false;
-  if (node.op === 'is_missing') return true;
-  return !node.fact.startsWith(MISSING_PREFIX);
-}
 
 /** Compile one rule's English text. */
 export function compileRule(rule) {
   const text = rule.text ?? '';
   const segmentation = segment(text);
 
-  if (segmentation.unrecognisedOutcome && STRICT_COMPILATION) {
+  // §1.8: a rule with no outcome wording is not a rule. The English could
+  // not be turned into a rule, so the ruleset cannot be compiled.
+  if (segmentation.unrecognisedOutcome) {
     throw new CompilationFailed(`no outcome wording in rule ${JSON.stringify(rule.id)}`);
   }
 
   let when;
-  let readable = true;
   try {
     when = parseCondition(segmentation.conditionText);
   } catch (error) {
-    if (STRICT_COMPILATION) {
-      throw new CompilationFailed(error.message);
-    }
-    // Permissive: an unreadable condition reads a missing fact (§8.6.5).
-    when = { fact: `${MISSING_PREFIX}unreadable`, op: 'is_missing', value: null };
-    readable = false;
+    // The condition could not be parsed at all. §1.6 item 5 covers a rule
+    // that names something the table does not define, and that is a missing
+    // fact rather than a parse failure; the parser raises Unresolved for
+    // it, not ParseError, so it never reaches this branch.
+    throw new CompilationFailed(error.message);
   }
 
   const outcome = segmentation.outcome;
@@ -108,11 +90,6 @@ export function compileRule(rule) {
     when,
     then,
     stop: outcome.stop,
-    // Whether the condition could be read. A ruleset where no rule could be
-    // read is not usable, and the caller keeps the previous ruleset.
-    readable,
-    // Whether the rule can ever be true.
-    matchable: canEverMatch(when),
   };
 }
 
@@ -142,41 +119,13 @@ export function compileRuleset(ruleset) {
   }
 
   const compiled = [];
-  let usableRules = 0;
   for (const rule of ruleset.rules) {
     if (rule === null || typeof rule !== 'object') {
       throw new CompilationFailed('malformed rule');
     }
-    try {
-      const compiledRule = compileRule(rule);
-      if (compiledRule.readable && compiledRule.matchable) usableRules += 1;
-      compiled.push(compiledRule);
-    } catch (error) {
-      if (error instanceof CompilationFailed) throw error;
-      if (STRICT_COMPILATION) throw new CompilationFailed(error.message);
-      // A rule must never crash a night.
-      compiled.push({
-        id: rule.id,
-        priority: rule.priority ?? 0,
-        enabled: rule.enabled ?? true,
-        when: { fact: `${MISSING_PREFIX}unreadable`, op: 'is_missing', value: null },
-        then: {
-          decision: ruleset.default.decision,
-          reason: ruleset.default.reason,
-        },
-        stop: false,
-        readable: false,
-        matchable: false,
-      });
-    }
-  }
-
-  // A ruleset whose rules can never match is not usable: it would approve
-  // everything without saying so. §8.8 says a ruleset that cannot be
-  // compiled leaves the previous ruleset in force, and this is the case
-  // where it cannot be compiled. The session keeps what it had.
-  if (ruleset.rules.length > 0 && usableRules === 0) {
-    throw new CompilationFailed('no rule in the ruleset could ever match');
+    // Any rule that cannot be turned into a rule fails the whole ruleset:
+    // §1.8 answers 422 and leaves the previous ruleset in force.
+    compiled.push(compileRule(rule));
   }
 
   // §8.2: lower priority is evaluated first; ties broken by id ascending by

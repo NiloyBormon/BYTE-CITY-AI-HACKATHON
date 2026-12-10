@@ -31,8 +31,13 @@ const steps = [
       session_id: SESSION,
       seq: 1,
       ts: '2026-12-10T22:30:00+06:00',
+      received_at: '2026-12-10T22:30:00+06:00',
       type: 'SESSION_START',
       config: {
+            night_start: '2026-12-10T22:30:00+06:00',
+      night_end: '2026-12-11T04:00:00+06:00',
+      hold_capacity_per_hour: 50,
+      gap_timeout_ms: 1500,
         accounts: [{ account_id: 'A-113', customer_id: 'C-113', balance: 80000 }],
         rules: {
           version: 'R-2',
@@ -45,28 +50,36 @@ const steps = [
   {
     label: 'LOGIN (failed)',
     event: {
-      session_id: SESSION, seq: 2, ts: '2026-12-10T22:32:00+06:00', type: 'LOGIN',
+      session_id: SESSION, seq: 2, ts: '2026-12-10T22:32:00+06:00',
+      received_at: '2026-12-10T22:32:00+06:00',
+      type: 'LOGIN',
       customer: { id: 'C-113' }, device_id: 'D-1', geo: 'Dhaka', success: false,
     },
   },
   {
     label: 'LOGIN (failed)',
     event: {
-      session_id: SESSION, seq: 3, ts: '2026-12-10T22:33:00+06:00', type: 'LOGIN',
+      session_id: SESSION, seq: 3, ts: '2026-12-10T22:33:00+06:00',
+      received_at: '2026-12-10T22:33:00+06:00',
+      type: 'LOGIN',
       customer: { id: 'C-113' }, device_id: 'D-1', geo: 'Dhaka', success: false,
     },
   },
   {
     label: 'SIM_SWAP',
     event: {
-      session_id: SESSION, seq: 4, ts: '2026-12-10T22:34:00+06:00', type: 'SIM_SWAP',
+      session_id: SESSION, seq: 4, ts: '2026-12-10T22:34:00+06:00',
+      received_at: '2026-12-10T22:34:00+06:00',
+      type: 'SIM_SWAP',
       customer: { id: 'C-113' },
     },
   },
   {
     label: 'TRANSFER',
     event: {
-      session_id: SESSION, seq: 5, ts: '2026-12-10T22:35:00+06:00', type: 'TRANSFER',
+      session_id: SESSION, seq: 5, ts: '2026-12-10T22:35:00+06:00',
+      received_at: '2026-12-10T22:35:00+06:00',
+      type: 'TRANSFER',
       account_id: 'A-113',
       customer: {
         id: 'C-113', segment: 'SALARIED', age_band: '26-35',

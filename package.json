@@ -9,6 +9,9 @@
     "test": "node --test \"tests/**/*.test.js\"",
     "replay": "node scripts/replayNight0.js",
     "check:compiler": "node tools/check-compiler.js",
+    "check:contract": "node scripts/checks/checkContractLive.js",
+    "check:validation": "node scripts/checks/checkValidationLive.js",
+    "show:night0": "node scripts/checks/showNight0.js",
     "probe:wording": "node tools/probe-wording.js --facts",
     "load": "node scripts/loadTest.js",
     "verify": "bash scripts/verify.sh"

@@ -76,15 +76,16 @@ else
   FAILED=1
 fi
 
-START='{"session_id":"VERIFY","seq":1,"ts":"2026-12-10T22:30:00+06:00","type":"SESSION_START","config":{"accounts":[{"account_id":"A-113","customer_id":"C-113","balance":80000},{"account_id":"A-200","customer_id":"C-200","balance":5000}],"rules":{"version":"R-1","default":{"decision":"APPROVE","reason":"NONE"},"rules":[]}}}'
+START='{"session_id":"VERIFY","seq":1,"ts":"2026-12-10T22:30:00+06:00","received_at":"2026-12-10T22:30:00+06:00","type":"SESSION_START","config":{"night_start":"2026-12-10T22:30:00+06:00","night_end":"2026-12-11T04:00:00+06:00","hold_capacity_per_hour":5,"gap_timeout_ms":1500,"accounts":[{"account_id":"A-113","customer_id":"C-113","balance":80000},{"account_id":"A-200","customer_id":"C-200","balance":5000}],"rules":{"version":"R-1","default":{"decision":"APPROVE","reason":"NONE"},"rules":[]}}}'
 smoke "SESSION_START returns ACK" '"decision":"ACK"' "$START"
 
-XFER='{"session_id":"VERIFY","seq":2,"ts":"2026-12-10T22:35:00+06:00","type":"TRANSFER","account_id":"A-113","customer":{"id":"C-113"},"amount":50000,"rail":"INTERNAL","device_id":"D-1","geo":"BD","counterparty":{"account_id":"A-200"}}'
+XFER='{"session_id":"VERIFY","seq":2,"ts":"2026-12-10T22:35:00+06:00","received_at":"2026-12-10T22:35:00+06:00","type":"TRANSFER","account_id":"A-113","customer":{"id":"C-113","segment":"SALARIED","age_band":"26-35"},"amount":50000,"rail":"INTERNAL","device_id":"D-1","geo":"BD","counterparty":{"account_id":"A-200","bank":"Byte City Bank","name":"Other","first_seen":null}}'
 smoke "approved transfer debits the sender" '"balance_after":30000' "$XFER"
 smoke "duplicate seq replays the stored response" '"balance_after":30000' "$XFER"
 smoke "conflicting payload is a 409" 'PAYLOAD_MISMATCH' "${XFER/50000/60000}"
-smoke "unknown session is a 400" 'UNKNOWN_SESSION' '{"session_id":"NOPE","seq":1,"ts":"2026-12-10T22:30:00+06:00","type":"SESSION_END"}'
-smoke "unknown account is a 400" 'UNKNOWN_ACCOUNT' '{"session_id":"VERIFY","seq":9,"ts":"2026-12-10T22:40:00+06:00","type":"TRANSFER","account_id":"A-999","customer":{"id":"C-113"},"amount":100,"rail":"INTERNAL","device_id":"D-1","geo":"BD","counterparty":{"account_id":"A-200"}}'
+smoke "unknown session is a 400" 'UNKNOWN_SESSION' '{"session_id":"NOPE","seq":1,"ts":"2026-12-10T22:30:00+06:00","received_at":"2026-12-10T22:30:00+06:00","type":"SESSION_END"}'
+smoke "unknown account is a 400" 'UNKNOWN_ACCOUNT' '{"session_id":"VERIFY","seq":9,"ts":"2026-12-10T22:40:00+06:00","received_at":"2026-12-10T22:40:00+06:00","type":"TRANSFER","account_id":"A-999","customer":{"id":"C-113","segment":"SALARIED","age_band":"26-35"},"amount":100,"rail":"INTERNAL","device_id":"D-1","geo":"BD","counterparty":{"account_id":"A-200","bank":"Byte City Bank","name":"Other","first_seen":null}}'
+smoke "missing required field is a 400" 'MISSING_FIELD' '{"session_id":"VERIFY","seq":3,"ts":"2026-12-10T22:41:00+06:00","received_at":"2026-12-10T22:41:00+06:00","type":"TRANSFER","account_id":"A-113","customer":{"id":"C-113","segment":"SALARIED","age_band":"26-35"},"amount":100,"rail":"INTERNAL","device_id":"D-1","geo":"BD","counterparty":{"account_id":"A-200","bank":"Byte City Bank","name":"Other"}}'
 smoke "malformed JSON is a 400" 'MALFORMED_JSON' 'not json at all'
 
 # Stop the server. `kill` works on Linux and macOS; on Windows the shell

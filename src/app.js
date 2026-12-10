@@ -66,8 +66,13 @@ const LANDING_PAGE = `<!doctype html>
     "session_id": "S-014",
     "seq": 1,
     "ts": "2026-12-10T22:30:00+06:00",
+    "received_at": "2026-12-10T22:30:00+06:00",
     "type": "SESSION_START",
     "config": {
+      "night_start": "2026-12-10T22:00:00+06:00",
+      "night_end": "2026-12-11T06:00:00+06:00",
+      "hold_capacity_per_hour": 50,
+      "gap_timeout_ms": 1500,
       "accounts": [{"account_id": "A-113", "customer_id": "C-113", "balance": 80000}],
       "rules": {"version": "R-1", "default": {"decision": "APPROVE", "reason": "NONE"}, "rules": []}
     }

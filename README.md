@@ -102,9 +102,11 @@ curl -X POST http://127.0.0.1:3000/decide \
     "session_id": "S-014",
     "seq": 1,
     "ts": "2026-12-10T22:30:00+06:00",
+    "received_at": "2026-12-10T22:30:00+06:00",
     "type": "SESSION_START",
     "config": {
       "night_start": "2026-12-10T22:30:00+06:00",
+      "night_end": "2026-12-11T04:00:00+06:00",
       "hold_capacity_per_hour": 5,
       "gap_timeout_ms": 1500,
       "accounts": [{ "account_id": "A-113", "customer_id": "C-113", "balance": 80000 }],
@@ -160,9 +162,21 @@ The body is always `{"error": "<CODE>"}`.
 | --- | --- |
 | 400 | `MALFORMED_JSON`, `MISSING_FIELD`, `INVALID_FIELD`, `UNKNOWN_TYPE`, `UNKNOWN_SESSION`, `UNKNOWN_ACCOUNT` |
 | 409 | `PAYLOAD_MISMATCH`, `STALE_SEQ` |
+| 422 | `COMPILATION_FAILED` |
 
 An invalid event (400) changes no state, is not stored, and does not take
-its `seq`'s turn.
+its `seq`'s turn: the grader later sends a valid event with that `seq`, or
+never does. The night therefore does not wait for a rejected `seq`, and the
+corrected event that arrives later is accepted rather than answered
+`STALE_SEQ`.
+
+A ruleset whose English cannot be turned into a rule is answered 422
+`{"error":"COMPILATION_FAILED"}`. The event takes its `seq`'s turn and a
+duplicate of it gets the same 422. After a failed `SESSION_START` the night
+exists with its config and accounts but no rules; after a failed
+`RULES_UPDATE` the previous ruleset stays in force. A rule that names a fact
+the keyword table does not define is **not** a failure: it reads a missing
+fact, so it compiles and simply never matches (Rule Language §1.6 item 5).
 
 ## The folder structure
 

@@ -56,13 +56,23 @@ export const HOLD_BUCKET_KEY = 'dhaka_date_hour';
 /** §13.8 - Whether to keep processing events that arrive after SESSION_END. */
 export const PROCESS_AFTER_SESSION_END = true;
 
-/** §13.9 / §8.8 - The grader never expects a 422 (§3.1: "the expected answer
- * is always the plain ACK"), and later answers are graded against the correct
- * rules (§10). A false 422 therefore cascades and costs many marks.
- * Compilation is permissive by default: an unrecognised phrase becomes a
- * missing fact (§8.6.5), never an error. A 422 is only produced when no
- * outcome wording can be found at all. */
-export const STRICT_COMPILATION = false;
+/** §13.9 - How strict the compiler is about a rule it cannot read.
+ *
+ * Rule Language §1.8 says a ruleset that cannot be compiled is answered with
+ * 422 COMPILATION_FAILED. "Cannot be compiled" means the English cannot be
+ * turned into a rule at all: no outcome wording, or a condition that cannot
+ * be parsed.
+ *
+ * It does NOT mean a rule that reads a fact the keyword table does not
+ * define. Rule Language §1.6 item 5 says such a rule reads a missing fact,
+ * and Rule Language §1.4 says a missing fact is false for every operator
+ * except is_missing. That is a rule the desk wrote and the engine can run,
+ * so it compiles and it simply never matches.
+ *
+ * A false 422 cascades: later answers are graded against the correct rules,
+ * so one wrongly rejected ruleset costs marks on every event it touches.
+ */
+export const STRICT_COMPILATION = true;
 
 // ---------------------------------------------------------------- operational
 

@@ -35,8 +35,13 @@ const start = {
   session_id: SESSION,
   seq: 1,
   ts: '2026-12-10T22:30:00+06:00',
+  received_at: '2026-12-10T22:30:00+06:00',
   type: 'SESSION_START',
   config: {
+    night_start: '2026-12-10T22:30:00+06:00',
+  night_end: '2026-12-11T04:00:00+06:00',
+  hold_capacity_per_hour: 50,
+  gap_timeout_ms: 1500,
     accounts: [{ account_id: 'A-113', customer_id: 'C-113', balance: 80000 }],
     rules: { version: 'R-1', default: { decision: 'APPROVE', reason: 'NONE' }, rules: [] },
   },
@@ -48,7 +53,9 @@ check('SESSION_START is 200 ACK',
   JSON.stringify(startOutcome));
 
 const xfer = {
-  session_id: SESSION, seq: 2, ts: '2026-12-10T22:35:00+06:00', type: 'TRANSFER',
+  session_id: SESSION, seq: 2, ts: '2026-12-10T22:35:00+06:00',
+  received_at: '2026-12-10T22:35:00+06:00',
+  type: 'TRANSFER',
   account_id: 'A-113', customer: { id: 'C-113' }, amount: 50000, rail: 'NPSB',
   device_id: 'D-1', geo: 'Dhaka',
   counterparty: { account_id: 'X-771', bank: 'Eastern Bank', name: 'Rakib Traders', first_seen: null },
@@ -82,25 +89,37 @@ check('a body that is not JSON is 400 MALFORMED_JSON',
   malformed.status === 400 && malformed.body.error === 'MALFORMED_JSON',
   JSON.stringify(malformed));
 
-const missing = await post({ session_id: SESSION, seq: 3, ts: '2026-12-10T22:36:00+06:00', type: 'TRANSFER' });
+const missing = await post({
+  session_id: SESSION, seq: 3, ts: '2026-12-10T22:36:00+06:00',
+  received_at: '2026-12-10T22:36:00+06:00',
+  type: 'TRANSFER',
+});
 check('a missing field is 400 MISSING_FIELD',
   missing.status === 400 && missing.body.error === 'MISSING_FIELD',
   JSON.stringify(missing));
 
-const unknownType = await post({ session_id: SESSION, seq: 3, ts: '2026-12-10T22:36:00+06:00', type: 'NOT_A_TYPE' });
+const unknownType = await post({
+  session_id: SESSION, seq: 3, ts: '2026-12-10T22:36:00+06:00',
+  received_at: '2026-12-10T22:36:00+06:00',
+  type: 'NOT_A_TYPE',
+});
 check('an unknown type is 400 UNKNOWN_TYPE',
   unknownType.status === 400 && unknownType.body.error === 'UNKNOWN_TYPE',
   JSON.stringify(unknownType));
 
 const unknownSession = await post({
-  session_id: 'NO-SUCH-SESSION', seq: 1, ts: '2026-12-10T22:36:00+06:00', type: 'SESSION_END',
+  session_id: 'NO-SUCH-SESSION', seq: 1, ts: '2026-12-10T22:36:00+06:00',
+  received_at: '2026-12-10T22:36:00+06:00',
+  type: 'SESSION_END',
 });
 check('an unknown session is 400 UNKNOWN_SESSION',
   unknownSession.status === 400 && unknownSession.body.error === 'UNKNOWN_SESSION',
   JSON.stringify(unknownSession));
 
 const unknownAccount = await post({
-  session_id: SESSION, seq: 3, ts: '2026-12-10T22:36:00+06:00', type: 'TRANSFER',
+  session_id: SESSION, seq: 3, ts: '2026-12-10T22:36:00+06:00',
+  received_at: '2026-12-10T22:36:00+06:00',
+  type: 'TRANSFER',
   account_id: 'A-NOPE', customer: { id: 'C-113' }, amount: 100, rail: 'NPSB',
   device_id: 'D-1', geo: 'Dhaka',
   counterparty: { account_id: 'X-771', bank: 'Eastern Bank', name: 'Rakib Traders', first_seen: null },

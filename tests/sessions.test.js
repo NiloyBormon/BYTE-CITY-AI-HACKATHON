@@ -26,6 +26,7 @@ describe('session lifecycle', () => {
       session_id: 'S-1',
       seq: 2,
       ts: '2026-12-11T04:00:00+06:00',
+      received_at: '2026-12-11T04:00:00+06:00',
       type: 'SESSION_END',
     });
     assert.equal(response.status, 200);
@@ -79,6 +80,7 @@ describe('session lifecycle', () => {
       session_id: 'S-1',
       seq: 3,
       ts: '2026-12-10T23:30:00+06:00',
+      received_at: '2026-12-10T23:30:00+06:00',
       type: 'ANALYST_VERDICT',
       ref_seq: 2,
       verdict: 'FRAUD',
@@ -101,6 +103,7 @@ describe('rules updates', () => {
       session_id: 'S-1',
       seq: 3,
       ts: '2026-12-10T23:10:00+06:00',
+      received_at: '2026-12-10T23:10:00+06:00',
       type: 'RULES_UPDATE',
       rules: ruleset('R-2', [HOLD_RULE]),
     });
@@ -122,13 +125,38 @@ describe('rules updates', () => {
       session_id: 'S-1',
       seq: 2,
       ts: '2026-12-10T23:10:00+06:00',
+      received_at: '2026-12-10T23:10:00+06:00',
       type: 'RULES_UPDATE',
       rules: { version: 'R-2', default: null, rules: [] },
     });
-    assert.equal(update.status, 200);
 
+    // Rule Language §1.8: a ruleset that cannot be compiled answers 422 with
+    // exactly this body, and the event takes its seq's turn.
+    assert.equal(update.status, 422);
+    assert.deepEqual(update.body, { error: 'COMPILATION_FAILED' });
+
+    // The previous ruleset stays in force.
     const after = await post(app, transfer('S-1', 3, { amount: 5000 }));
     assert.equal(after.body.decision, 'HOLD');
+  });
+
+  it('replays the cached 422 for an identical failed rules update', async () => {
+    const app = makeApp();
+    await post(app, sessionStart('S-1'));
+
+    const event = {
+      session_id: 'S-1',
+      seq: 2,
+      ts: '2026-12-10T23:10:00+06:00',
+      received_at: '2026-12-10T23:10:00+06:00',
+      type: 'RULES_UPDATE',
+      rules: { version: 'R-2', default: null, rules: [] },
+    };
+    const first = await post(app, event);
+    const second = await post(app, event);
+    assert.equal(first.status, 422);
+    assert.equal(second.status, 422);
+    assert.deepEqual(second.body, first.body);
   });
 
   it('replays the stored response for a repeated rules update', async () => {
@@ -139,6 +167,7 @@ describe('rules updates', () => {
       session_id: 'S-1',
       seq: 2,
       ts: '2026-12-10T23:10:00+06:00',
+      received_at: '2026-12-10T23:10:00+06:00',
       type: 'RULES_UPDATE',
       rules: ruleset('R-2', [HOLD_RULE]),
     };

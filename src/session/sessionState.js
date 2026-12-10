@@ -36,6 +36,8 @@ export class SessionState {
     this.eventsBySeq = new Map();
     /** @type {Map<number, object>} seq -> the response returned for that seq */
     this.responsesBySeq = new Map();
+    /** @type {Map<number, number>} seq -> the HTTP status returned for that seq */
+    this.statusesBySeq = new Map();
 
     /** The seq the night expects next. */
     this.nextSeq = null;
@@ -51,11 +53,17 @@ export class SessionState {
     this.endedAt = null;
   }
 
-  /** Compile the ruleset from the config. */
+  /**
+   * Compile the ruleset from the config and put it in force.
+   *
+   * The ruleset is only recorded once it has compiled. A ruleset that fails
+   * to compile leaves the session with whatever it had before.
+   */
   installRuleset(ruleset) {
+    const compiled = compileRulesetCached(ruleset);
     this.rawRuleset = ruleset;
-    this.compiled = compileRulesetCached(ruleset);
-    return this.compiled;
+    this.compiled = compiled;
+    return compiled;
   }
 
   /** The events processed so far, oldest first. */
@@ -66,6 +74,11 @@ export class SessionState {
   /** The response stored for a seq, or undefined. */
   responseFor(seq) {
     return this.responsesBySeq.get(seq);
+  }
+
+  /** The HTTP status stored for a seq, or undefined. */
+  statusFor(seq) {
+    return this.statusesBySeq.get(seq);
   }
 
   /** The event stored for a seq, or undefined. */
@@ -80,8 +93,9 @@ export class SessionState {
   }
 
   /** Record the response for a seq. */
-  recordResponse(seq, response) {
+  recordResponse(seq, response, status = 200) {
     this.responsesBySeq.set(seq, response);
+    this.statusesBySeq.set(seq, status);
   }
 
   /** The balance of an account before the current event. */

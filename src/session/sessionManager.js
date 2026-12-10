@@ -11,8 +11,16 @@ import { ValidationError } from '../engine/keywordRegistry.js';
 import { validateEvent } from '../middleware/validation.js';
 import { decideEvent, ackResponse } from '../engine/decisionEngine.js';
 import { applyAnalystVerdict } from '../banking/analystVerdict.js';
-import { compileRulesetCached, CompilationFailed } from '../engine/ruleCompiler.js';
+import { CompilationFailed } from '../engine/ruleCompiler.js';
 import { SESSION_TTL_MS, PROCESS_AFTER_SESSION_END } from '../config.js';
+
+/**
+ * The body of a 422 answer (Rule Language §1.8).
+ *
+ * The spec names the code and nothing else, so the body carries the code and
+ * nothing else.
+ */
+const COMPILATION_FAILED_BODY = { error: 'COMPILATION_FAILED' };
 
 export class SessionManager {
   constructor() {
@@ -71,7 +79,22 @@ export class SessionManager {
 
     // Validate first: an invalid event changes no state and does not take its
     // seq's turn (§6.2).
-    validateEvent(event, state);
+    try {
+      validateEvent(event, state);
+    } catch (error) {
+      // §8.4: an invalid event "changes no state, is not stored, and does
+      // not take its seq's turn: the grader later sends a valid event with
+      // that seq, or never does."
+      //
+      // The night has to know the seq was rejected. If it did not, the
+      // sequencer would wait for that seq as if it were merely missing, and
+      // the corrected event would be answered STALE_SEQ once the gap timer
+      // gave the slot up.
+      if (entry !== undefined && Number.isInteger(event?.seq)) {
+        entry.sequencer.noteRejected(event.seq, EventSequencer.fingerprint(event));
+      }
+      throw error;
+    }
 
     if (entry === undefined) {
       // The session exists in the map only after a SESSION_START, so this
@@ -79,13 +102,19 @@ export class SessionManager {
       throw new ValidationError('UNKNOWN_SESSION', String(sessionId));
     }
 
-    const sequencer = entry.sequencer;
+    return this.offer(event, entry.sequencer);
+  }
 
-    // A RULES_UPDATE compiles a new ruleset before the event is processed.
-    if (event.type === 'RULES_UPDATE') {
-      return this.handleRulesUpdate(event, state, sequencer);
-    }
-
+  /**
+   * Offer an event to the session's sequencer and turn the result into an
+   * HTTP answer.
+   *
+   * The sequencer stores the answer under the event's seq, so a duplicate of
+   * the same payload replays it exactly, and an event that failed to compile
+   * takes its seq's turn like any other (§1.8: "The event still takes its
+   * seq's turn, and a duplicate of it gets the same 422").
+   */
+  async offer(event, sequencer) {
     const result = await sequencer.offer(event, (offered) =>
       EventSequencer.fingerprint(offered));
 
@@ -96,25 +125,27 @@ export class SessionManager {
       return { status: 409, body: { error: 'STALE_SEQ' } };
     }
     if (result.outcome === OFFER.DUPLICATE) {
-      return { status: 200, body: result.response };
+      return { status: result.status ?? 200, body: result.response };
     }
     if (result.outcome === OFFER.PENDING) {
       const settled = await result.promise;
       if (settled.outcome === OFFER.STALE) {
         return { status: 409, body: { error: 'STALE_SEQ' } };
       }
-      return { status: 200, body: settled.response };
+      return { status: settled.status ?? 200, body: settled.response };
     }
 
-    return { status: 200, body: result.response };
+    return { status: result.status ?? 200, body: result.response };
   }
 
   /**
    * Start a session.
    *
-   * The config's ruleset is compiled here. If it cannot be compiled the
-   * session still starts (§8.8, §13.9: a 422 is only produced when no
-   * outcome wording can be found at all, and the grader never expects a 422).
+   * Rule Language §1.8: when the ruleset of a SESSION_START cannot be
+   * compiled, the answer is 422, the event takes its seq's turn, and "after a
+   * failed SESSION_START the night exists with its config and accounts but
+   * no rules: every event that reaches the rule engine gets the ruleset's
+   * default".
    */
   async handleSessionStart(event) {
     const sessionId = event.session_id;
@@ -129,27 +160,24 @@ export class SessionManager {
     const state = new SessionState(sessionId, event.config);
 
     const ruleset = event.config?.rules;
-    if (ruleset) {
-      try {
-        state.installRuleset(ruleset);
-      } catch (error) {
-        if (error instanceof CompilationFailed) {
-          // §13.9: compilation is permissive. A ruleset with no usable
-          // default still needs a decision path, so the session starts with
-          // an empty ruleset that approves everything.
-          state.installRuleset({
-            version: ruleset.version ?? null,
-            default: { decision: 'APPROVE', reason: 'NONE' },
-            rules: [],
-          });
-        } else {
-          throw error;
-        }
-      }
-    } else {
+    let failure = null;
+    try {
+      state.installRuleset(ruleset);
+    } catch (error) {
+      if (!(error instanceof CompilationFailed)) throw error;
+      failure = error;
+    }
+
+    if (failure !== null) {
+      // The night exists with its config and accounts but no rules. The
+      // submitted ruleset's default is what every event that reaches the
+      // rule engine gets.
       state.installRuleset({
-        version: null,
-        default: { decision: 'APPROVE', reason: 'NONE' },
+        version: ruleset?.version ?? null,
+        default: {
+          decision: ruleset?.default?.decision ?? 'APPROVE',
+          reason: ruleset?.default?.reason ?? 'NONE',
+        },
         rules: [],
       });
     }
@@ -160,46 +188,17 @@ export class SessionManager {
     this.sessions.set(sessionId, { state, sequencer });
 
     // SESSION_START is seq 1 of the night and is acknowledged at once.
-    const response = { decision: 'ACK', reason_codes: ['NONE'], matched_rules: [], actions: [] };
+    const response = failure === null
+      ? { decision: 'ACK', reason_codes: ['NONE'], matched_rules: [], actions: [] }
+      : COMPILATION_FAILED_BODY;
+    const status = failure === null ? 200 : 422;
+
     state.recordEvent(event);
-    state.recordResponse(event.seq, response);
+    state.recordResponse(event.seq, response, status);
     sequencer.nextExpectedSeq = event.seq + 1;
     sequencer.fingerprints.set(event.seq, EventSequencer.fingerprint(event));
 
-    return { status: 200, body: response };
-  }
-
-  /**
-   * Apply a RULES_UPDATE.
-   *
-   * A ruleset that fails to compile leaves the previous ruleset in force; a
-   * ruleset that compiles replaces it for the events that follow.
-   *
-   * The swap happens inside the event's own processing, so the new ruleset is
-   * in force from this seq onwards no matter when the event is processed.
-   */
-  async handleRulesUpdate(event, state, sequencer) {
-    const result = await sequencer.offer(event, (offered) =>
-      EventSequencer.fingerprint(offered));
-
-    if (result.outcome === OFFER.MISMATCH) {
-      return { status: 409, body: { error: 'PAYLOAD_MISMATCH' } };
-    }
-    if (result.outcome === OFFER.STALE) {
-      return { status: 409, body: { error: 'STALE_SEQ' } };
-    }
-    if (result.outcome === OFFER.DUPLICATE) {
-      return { status: 200, body: result.response };
-    }
-    if (result.outcome === OFFER.PENDING) {
-      const settled = await result.promise;
-      if (settled.outcome === OFFER.STALE) {
-        return { status: 409, body: { error: 'STALE_SEQ' } };
-      }
-      return { status: 200, body: settled.response };
-    }
-
-    return { status: 200, body: result.response };
+    return { status, body: response };
   }
 
   /**
@@ -207,6 +206,7 @@ export class SessionManager {
    */
   async processEvent(event, state) {
     let response;
+    let status = 200;
 
     if (event.type === 'SESSION_END') {
       // §13.8: the spec does not say what a SESSION_END does to the night.
@@ -216,27 +216,30 @@ export class SessionManager {
       state.endedAt = event.ts;
       if (!PROCESS_AFTER_SESSION_END) {
         state.recordEvent(event);
-        state.recordResponse(event.seq, ackResponse());
-        return ackResponse();
+        state.recordResponse(event.seq, ackResponse(), 200);
+        return { response: ackResponse(), status: 200 };
       }
       response = ackResponse();
     } else if (event.type === 'ANALYST_VERDICT') {
       response = applyAnalystVerdict(event, state);
     } else if (event.type === 'RULES_UPDATE') {
-      // The new ruleset is in force from this seq onwards. A ruleset that
-      // cannot be compiled leaves the previous one in force (§8.8).
+      // The new ruleset is in force from this seq onwards. Rule Language
+      // §1.8: when it cannot be compiled the answer is 422 and "after a
+      // failed RULES_UPDATE the previous ruleset stays in force".
       try {
         state.installRuleset(event.rules);
+        response = ackResponse();
       } catch (error) {
         if (!(error instanceof CompilationFailed)) throw error;
+        response = COMPILATION_FAILED_BODY;
+        status = 422;
       }
-      response = ackResponse();
     } else {
       response = decideEvent(event, state);
     }
 
     state.recordEvent(event);
-    state.recordResponse(event.seq, response);
+    state.recordResponse(event.seq, response, status);
 
     // A beneficiary add is remembered for counterparty.mins_since_beneficiary_add.
     if (event.type === 'BENEFICIARY_ADD') {
@@ -247,6 +250,8 @@ export class SessionManager {
       }
     }
 
-    return response;
+    // The status travels beside the body, not inside it: the body is what the
+    // grader compares.
+    return { response, status };
   }
 }

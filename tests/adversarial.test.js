@@ -182,6 +182,7 @@ describe('frozen accounts and money in', () => {
       session_id: 'S-1',
       seq: 3,
       ts: '2026-12-10T23:10:00+06:00',
+      received_at: '2026-12-10T23:10:00+06:00',
       type: 'SALARY_CREDIT',
       customer: { ...CUSTOMER },
       account_id: 'A-1',
@@ -227,11 +228,13 @@ describe('midnight rollover', () => {
     await post(app, transfer('S-1', 2, {
       amount: 1000,
       ts: '2026-12-10T23:50:00+06:00',
+      received_at: '2026-12-10T23:50:00+06:00',
     }));
 
     const response = await post(app, transfer('S-1', 3, {
       amount: 1000,
       ts: '2026-12-11T00:10:00+06:00',
+      received_at: '2026-12-11T00:10:00+06:00',
     }));
     assert.equal(response.status, 200);
     assert.equal(response.body.balance_after, 78000);
@@ -466,6 +469,7 @@ describe('features across a rules change', () => {
       session_id: 'S-1',
       seq: 4,
       ts: '2026-12-10T23:10:00+06:00',
+      received_at: '2026-12-10T23:10:00+06:00',
       type: 'RULES_UPDATE',
       rules: ruleset('R-2', [{
         id: 'R-FAILED',

@@ -22,7 +22,16 @@ export const OFFER = {
   DUPLICATE: 'DUPLICATE',   // the same seq was already processed
   MISMATCH: 'MISMATCH',     // the same seq arrived with a different payload
   STALE: 'STALE',           // the seq was already skipped
+  REJECTED: 'REJECTED',     // the same seq was already rejected by validation
 };
+
+/**
+ * The body of a 400 answer (§8.4).
+ *
+ * The rejection is answered by the caller, which knows the code; the
+ * sequencer only needs a body to replay for a repeated broken event.
+ */
+const REJECTED_BODY = { error: 'INVALID_FIELD' };
 
 export class EventSequencer {
   /**
@@ -37,6 +46,8 @@ export class EventSequencer {
     this.pending = new Map();
     /** @type {Set<number>} seqs skipped by a gap timeout */
     this.skipped = new Set();
+    /** @type {Set<number>} seqs that were rejected by validation (§8.4) */
+    this.rejected = new Set();
     /** @type {Map<number, string>} seq -> payload fingerprint of a processed event */
     this.fingerprints = new Map();
 
@@ -80,11 +91,27 @@ export class EventSequencer {
     const known = this.fingerprints.get(seq);
     if (known !== undefined) {
       if (known !== fingerprint) {
+        // §8.4: a rejected seq is not stored, so the grader may still send a
+        // corrected event with that seq. That is not a payload mismatch: the
+        // night never answered that seq. The corrected event is processed
+        // like any other.
+        if (this.rejected.has(seq)) {
+          // The corrected event takes the slot. The fingerprint is replaced
+          // when the worker records the answer, so a second copy of the
+          // corrected event replays that answer.
+          this.fingerprints.delete(seq);
+          return this.buffer(event, seq, fingerprint);
+        }
         return { outcome: OFFER.MISMATCH, error: 'PAYLOAD_MISMATCH' };
+      }
+      // The same broken event again: the same 400 it got the first time.
+      if (this.rejected.has(seq)) {
+        return { outcome: OFFER.REJECTED, status: 400, response: REJECTED_BODY };
       }
       return {
         outcome: OFFER.DUPLICATE,
         response: this.session.responseFor(seq),
+        status: this.session.statusFor(seq),
       };
     }
 
@@ -98,6 +125,15 @@ export class EventSequencer {
     }
 
     // A new event. Buffer it and let the worker drain what it can.
+    return this.buffer(event, seq, fingerprint);
+  }
+
+  /**
+   * Buffer an event for the worker to process in sequence order.
+   *
+   * @returns {Promise<object>} resolves with {outcome, promise}
+   */
+  buffer(event, seq, fingerprint) {
     let resolvePending;
     let rejectPending;
     const promise = new Promise((resolve, reject) => {
@@ -138,6 +174,36 @@ export class EventSequencer {
     });
   }
 
+  /**
+   * Note that a seq was rejected before it ever reached the pipeline.
+   *
+   * §8.4: "An invalid event (400) changes no state, is not stored, and does
+   * not take its seq's turn: the grader later sends a valid event with that
+   * seq, or never does."
+   *
+   * A rejected seq is therefore neither processed nor missing. The sequencer
+   * must not wait for it - that would park the next event behind the gap
+   * timeout - and it must not skip it - that would make the corrected event
+   * stale (§6.2 STALE_SEQ). It is simply a seq the night has moved past,
+   * which is a slot the corrected event may still fill.
+   *
+   * The rejected payload's fingerprint is remembered so that a repeat of the
+   * same broken event is answered with the same 400 rather than being
+   * mistaken for the corrected one.
+   */
+  noteRejected(seq, fingerprint) {
+    if (this.fingerprints.has(seq)) return;
+    this.fingerprints.set(seq, fingerprint);
+    this.rejected.add(seq);
+
+    // The night moves past the rejected seq, so the next event does not have
+    // to wait for it.
+    if (this.nextExpectedSeq !== null && seq === this.nextExpectedSeq) {
+      this.nextExpectedSeq = seq + 1;
+      this.startWorker();
+    }
+  }
+
   /** Process buffered events in sequence order. */
   async drain() {
     // True when the worker parked waiting for a missing seq. The gap timer,
@@ -149,9 +215,17 @@ export class EventSequencer {
         // before seq 3. The worker always looks for the seq it expects, so
         // filling a gap lets the buffered later events run on in order.
         const expected = this.nextExpectedSeq;
-        const position = expected === null
+        let position = expected === null
           ? 0
           : this.queue.indexOf(expected);
+
+        // A corrected event for a seq that was rejected arrives after the
+        // night has moved past that seq. §8.4 says the grader "later sends a
+        // valid event with that seq", so the corrected event is processed
+        // rather than answered STALE_SEQ.
+        if (position === -1) {
+          position = this.queue.findIndex((seq) => this.rejected.has(seq));
+        }
 
         if (position === -1) {
           // The expected seq has not arrived. Everything queued is either
@@ -167,28 +241,38 @@ export class EventSequencer {
         if (entry === undefined) continue;
 
         // A seq below the expected one has already been dealt with.
-        if (expected !== null && seq < expected) {
+        if (expected !== null && seq < expected && !this.rejected.has(seq)) {
           this.pending.delete(seq);
           entry.resolve({ outcome: OFFER.STALE, error: 'STALE_SEQ' });
           continue;
         }
 
         this.pending.delete(seq);
-        this.nextExpectedSeq = seq + 1;
+        this.rejected.delete(seq);
+        // A corrected event for an already-moved-past seq does not move the
+        // night backwards: the seq it fills was already accounted for.
+        if (expected === null || seq >= expected) {
+          this.nextExpectedSeq = seq + 1;
+        }
 
         // The gap has been filled: the timer for it is no longer needed.
         if (this.gapSeq !== null && this.gapSeq < seq) this.clearGapTimer();
 
-        let response;
+        let processed;
         try {
-          response = await this.process(entry.event);
+          processed = await this.process(entry.event);
         } catch (error) {
           entry.reject(error);
           continue;
         }
 
+        // The pipeline answers with the body and the status beside it, so a
+        // 422 is stored under the seq like any other answer and a duplicate
+        // replays it.
+        const { response, status } = processed;
+
         this.fingerprints.set(seq, entry.fingerprint);
-        entry.resolve({ outcome: OFFER.PROCESSED, response });
+        entry.resolve({ outcome: OFFER.PROCESSED, response, status });
       }
     } finally {
       this.draining = false;

@@ -35,8 +35,13 @@ const start = (sessionId, text, extra = {}) => ({
   session_id: sessionId,
   seq: 1,
   ts: '2026-12-10T22:30:00+06:00',
+  received_at: '2026-12-10T22:30:00+06:00',
   type: 'SESSION_START',
   config: {
+    night_start: '2026-12-10T22:30:00+06:00',
+  night_end: '2026-12-11T04:00:00+06:00',
+  hold_capacity_per_hour: 50,
+  gap_timeout_ms: 1500,
     accounts: [{ account_id: 'A-1', customer_id: 'C-1', balance: 80000 }],
     rules: {
       version: 'R-1',
@@ -48,10 +53,10 @@ const start = (sessionId, text, extra = {}) => ({
 });
 
 const xfer = (sessionId, seq, amount, ts, extra = {}) => ({
-  session_id: sessionId, seq, ts, type: 'TRANSFER',
-  account_id: 'A-1', customer: { id: 'C-1' }, amount,
+  session_id: sessionId, seq, ts, received_at: ts, type: 'TRANSFER',
+  account_id: 'A-1', customer: { id: 'C-1', segment: 'SALARIED', age_band: '26-35' }, amount,
   rail: 'NPSB', device_id: 'D-1', geo: 'Dhaka',
-  counterparty: { account_id: 'X-1', name: 'Shop' },
+  counterparty: { account_id: 'X-1', bank: 'Eastern Bank', name: 'Shop', first_seen: null },
   ...extra,
 });
 

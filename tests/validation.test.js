@@ -186,4 +186,49 @@ describe('validation', () => {
     const after = await post(app, transfer('S-1', 4, { amount: 1000 }));
     assert.equal(after.body.balance_after, 78000);
   });
+
+  it('accepts the corrected event that arrives later for a rejected seq', async () => {
+    // §8.4: "An invalid event (400) changes no state, is not stored, and
+    // does not take its seq's turn: the grader later sends a valid event
+    // with that seq, or never does."
+    const app = makeApp();
+    await post(app, sessionStart('S-1'));
+
+    // seq 2 is rejected: first_seen is not a date.
+    const bad = await post(app, transfer('S-1', 2, {
+      counterparty: {
+        account_id: 'X-1', bank: 'Eastern Bank', name: 'Someone', first_seen: 'bad-date',
+      },
+    }));
+    assert.equal(bad.status, 400);
+    assert.equal(bad.body.error, 'INVALID_FIELD');
+
+    // The night moves on: seq 3 is answered at once, without waiting for
+    // the gap timeout on the rejected seq.
+    const third = await post(app, transfer('S-1', 3, { amount: 100 }));
+    assert.equal(third.status, 200);
+
+    // The corrected seq 2 is accepted, not answered STALE_SEQ.
+    const corrected = await post(app, transfer('S-1', 2, { amount: 100 }));
+    assert.equal(corrected.status, 200);
+    assert.equal(corrected.body.decision, 'APPROVE');
+    assert.equal(corrected.body.balance_after, 79800);
+
+    // A second copy of the corrected event replays that answer.
+    const duplicate = await post(app, transfer('S-1', 2, { amount: 100 }));
+    assert.equal(duplicate.status, 200);
+    assert.deepEqual(duplicate.body, corrected.body);
+  });
+
+  it('answers a repeated invalid event with the same 400', async () => {
+    const app = makeApp();
+    await post(app, sessionStart('S-1'));
+
+    const event = transfer('S-1', 2, { rail: 'NOPE' });
+    const first = await post(app, event);
+    const second = await post(app, event);
+    assert.equal(first.status, 400);
+    assert.equal(second.status, 400);
+    assert.deepEqual(second.body, first.body);
+  });
 });

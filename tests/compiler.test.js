@@ -372,24 +372,25 @@ describe('the outcome clause does not leak into the condition', () => {
   });
 });
 
-describe('a ruleset whose rules can never match does not compile', () => {
-  // Regression: such a ruleset compiled successfully and silently replaced
-  // the working one, approving everything. §8.8 says a ruleset that cannot
-  // be compiled leaves the previous ruleset in force.
-  it('rejects a ruleset whose only rule names an unknown fact', () => {
-    assert.throws(
-      () => compileRuleset({
-        version: 'R-1',
-        default: { decision: 'APPROVE', reason: 'NONE' },
-        rules: [{
-          id: 'R-1',
-          priority: 10,
-          enabled: true,
-          text: 'If the flux capacitor is fluxing, then approve it.',
-        }],
-      }),
-      /could ever match/,
-    );
+describe('a rule that names a fact the table does not define', () => {
+  // Rule Language §1.6 item 5: "A rule that mentions something the table
+  // does not define ... reads a missing fact. Never compute it yourself."
+  // Such a rule is VALID. It compiles, and it simply never matches. Only a
+  // rule whose English cannot be turned into a rule at all fails to
+  // compile (§1.8).
+  it('compiles a ruleset whose only rule names an unknown fact', () => {
+    const compiled = compileRuleset({
+      version: 'R-1',
+      default: { decision: 'APPROVE', reason: 'NONE' },
+      rules: [{
+        id: 'R-1',
+        priority: 10,
+        enabled: true,
+        text: 'If the flux capacitor is fluxing, then approve it.',
+      }],
+    });
+    assert.equal(compiled.rules.length, 1);
+    assert.equal(compiled.rules[0].id, 'R-1');
   });
 
   it('accepts a ruleset with one readable rule and one that is not', () => {
