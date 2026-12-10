@@ -34,6 +34,25 @@ describe('unknown routes', () => {
   });
 });
 
+describe('GET /', () => {
+  it('serves a landing page describing the service', async () => {
+    const app = makeApp();
+    const response = await request(app).get('/');
+    assert.equal(response.status, 200);
+    assert.match(response.headers['content-type'], /text\/html/);
+    assert.match(response.text, /Night Watch/);
+    assert.match(response.text, /\/health/);
+    assert.match(response.text, /\/decide/);
+  });
+
+  it('does not affect the JSON contract of the API endpoints', async () => {
+    const app = makeApp();
+    const response = await request(app).get('/health');
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.body, { status: 'ok' });
+  });
+});
+
 describe('POST /decide', () => {
   it('acknowledges a SESSION_START', async () => {
     const app = makeApp();
