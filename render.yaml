@@ -1,0 +1,54 @@
+# Night Watch on Render - native Node.js runtime.
+#
+#   render blueprint apply
+#
+# or connect the repository in the Render dashboard and pick "Web Service".
+# Render reads the start command from package.json, so there is nothing else
+# to configure.
+#
+# The service keeps its state in memory, so it must run as ONE instance.
+# Two instances would each hold half the sessions and neither would know
+# about the other's, so this is never "autoScale" and always one instance.
+#
+# PLAN
+#   free     - no cost. The instance spins down after 15 idle minutes.
+#              The keep-alive ping against /health wakes it again, but the
+#              first request after a spin-down takes a few seconds, and any
+#              session still in memory is lost. Acceptable with a keep-alive
+#              in place, since the pings also reset the idle timer.
+#   starter  - $7/month, always on. Use this if the evaluation window
+#              matters and you do not want to depend on the keep-alive.
+#
+# Change `plan: free` to `plan: starter` below to keep the service warm.
+
+services:
+  - type: web
+    name: night-watch
+    runtime: node
+    plan: free
+    numInstances: 1
+    autoDeploy: true
+    healthCheckPath: /health
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # Render sets PORT itself and expects the service to bind it.
+      # HOST must be 0.0.0.0 or the service is unreachable from outside.
+      - key: HOST
+        value: 0.0.0.0
+      # The gap timer is capped so a parked request always answers well
+      # inside the grader's 8 second budget.
+      - key: REQUEST_TIMEOUT_MS
+        value: 7500
+      - key: DEFAULT_GAP_TIMEOUT_MS
+        value: 1500
+      - key: MAX_GAP_WAIT_MS
+        value: 6000
+      - key: SESSION_TTL_MS
+        value: 1800000
+      - key: MAX_BODY_BYTES
+        value: 1048576
+      - key: HOLD_CAPACITY_PER_HOUR
+        value: 50

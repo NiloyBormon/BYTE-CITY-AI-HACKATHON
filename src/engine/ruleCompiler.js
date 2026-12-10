@@ -1,0 +1,186 @@
+/**
+ * Compile a ruleset from English into evaluable rules.
+ *
+ * A compiled rule looks like:
+ *
+ *     { id, when: condition,
+ *       then: { decision, reason, freeze? },
+ *       stop: bool }
+ *
+ * The compiler also records which facts the ruleset reads. §6 says a response
+ * that reached the rule engine carries the value of every feature and every
+ * built-in fact that an enabled rule of the live ruleset reads. Night 0
+ * confirms this: the non-matching rule R-ATO-02 contributes f.out_count_10m to
+ * the expected facts.
+ */
+
+import { STRICT_COMPILATION } from '../config.js';
+import { DECISIONS, REASON_CODES } from './keywordRegistry.js';
+import { MISSING_PREFIX } from './factResolver.js';
+import { parseCondition, ParseError } from './conditionParser.js';
+import { segment } from './outcomeParser.js';
+import { hashValue } from '../utils/canonicalJson.js';
+
+export class CompilationFailed extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'CompilationFailed';
+  }
+}
+
+/**
+ * Walk a condition tree left to right, collecting the facts it reads.
+ *
+ * The order matters: §6 lists the facts in the order they are read, so a rule
+ * that reads three facts lists them in tree order.
+ */
+export function collectFacts(node, into) {
+  if (node === null || typeof node !== 'object') return;
+  if (Array.isArray(node.all)) {
+    for (const child of node.all) collectFacts(child, into);
+  } else if (Array.isArray(node.any)) {
+    for (const child of node.any) collectFacts(child, into);
+  } else if (node.not !== undefined) {
+    collectFacts(node.not, into);
+  } else if (typeof node.fact === 'string' && !into.includes(node.fact)) {
+    into.push(node.fact);
+  }
+}
+
+/** Compile one rule's English text. */
+export function compileRule(rule) {
+  const text = rule.text ?? '';
+  const segmentation = segment(text);
+
+  if (segmentation.unrecognisedOutcome && STRICT_COMPILATION) {
+    throw new CompilationFailed(`no outcome wording in rule ${JSON.stringify(rule.id)}`);
+  }
+
+  let when;
+  try {
+    when = parseCondition(segmentation.conditionText);
+  } catch (error) {
+    if (STRICT_COMPILATION) {
+      throw new CompilationFailed(error.message);
+    }
+    // Permissive: an unreadable condition reads a missing fact (§8.6.5).
+    when = { fact: `${MISSING_PREFIX}unreadable`, op: 'is_missing', value: null };
+  }
+
+  const outcome = segmentation.outcome;
+  const then = { decision: outcome.decision, reason: outcome.reason };
+  if (outcome.freeze) then.freeze = true;
+
+  return {
+    id: rule.id,
+    priority: rule.priority ?? 0,
+    enabled: rule.enabled ?? true,
+    when,
+    then,
+    stop: outcome.stop,
+  };
+}
+
+/** Check that a ruleset has the shape §5.6 describes. */
+function validateRulesetShape(ruleset) {
+  if (ruleset === null || typeof ruleset !== 'object' || Array.isArray(ruleset)) return false;
+  const fallback = ruleset.default;
+  if (fallback === null || typeof fallback !== 'object') return false;
+  if (!DECISIONS.includes(fallback.decision)) return false;
+  if (!REASON_CODES.includes(fallback.reason)) return false;
+  if (!Array.isArray(ruleset.rules)) return false;
+  return true;
+}
+
+/**
+ * Compile a whole ruleset.
+ *
+ * Returns:
+ *   rules       the compiled rules in evaluation order
+ *   fact_names  the facts the enabled rules read, in response order
+ *   default     the ruleset default decision and reason
+ *   version     the ruleset name
+ */
+export function compileRuleset(ruleset) {
+  if (!validateRulesetShape(ruleset)) {
+    throw new CompilationFailed('malformed ruleset');
+  }
+
+  const compiled = [];
+  for (const rule of ruleset.rules) {
+    if (rule === null || typeof rule !== 'object') {
+      throw new CompilationFailed('malformed rule');
+    }
+    try {
+      compiled.push(compileRule(rule));
+    } catch (error) {
+      if (error instanceof CompilationFailed) throw error;
+      if (STRICT_COMPILATION) throw new CompilationFailed(error.message);
+      // A rule must never crash a night.
+      compiled.push({
+        id: rule.id,
+        priority: rule.priority ?? 0,
+        enabled: rule.enabled ?? true,
+        when: { fact: `${MISSING_PREFIX}unreadable`, op: 'is_missing', value: null },
+        then: {
+          decision: ruleset.default.decision,
+          reason: ruleset.default.reason,
+        },
+        stop: false,
+      });
+    }
+  }
+
+  // §8.2: lower priority is evaluated first; ties broken by id ascending by
+  // code point.
+  compiled.sort((a, b) => {
+    if (a.priority !== b.priority) return a.priority - b.priority;
+    const left = String(a.id);
+    const right = String(b.id);
+    return left < right ? -1 : left > right ? 1 : 0;
+  });
+
+  // The facts the response must carry: every feature and built-in fact that
+  // an enabled rule of the live ruleset reads. event.* facts are not echoed.
+  const factNames = [];
+  for (const rule of compiled) {
+    if (!rule.enabled) continue;
+    collectFacts(rule.when, factNames);
+  }
+
+  return {
+    version: ruleset.version ?? null,
+    default: {
+      decision: ruleset.default.decision,
+      reason: ruleset.default.reason,
+    },
+    rules: compiled,
+    factNames,
+  };
+}
+
+// ---------------------------------------------------------------- caching
+
+const CACHE = new Map();
+
+/**
+ * Compile a ruleset, reusing the result for an identical ruleset.
+ *
+ * Compilation counts toward the 8 s request budget (§3.2), so the cache keeps
+ * a repeated ruleset cheap.
+ */
+export function compileRulesetCached(ruleset) {
+  let key;
+  try {
+    key = hashValue(ruleset);
+  } catch {
+    return compileRuleset(ruleset);
+  }
+  if (!CACHE.has(key)) {
+    CACHE.set(key, compileRuleset(ruleset));
+  }
+  return CACHE.get(key);
+}
+
+/** Drop the compiled-ruleset cache. Used by tests. */
+export const clearCompilerCache = () => CACHE.clear();

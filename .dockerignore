@@ -1,0 +1,37 @@
+# Keep the Docker build context small. node_modules is 7.6 MB and is
+# reinstalled inside the image by `npm ci`, so copying it in would only
+# slow the build and risk a host/container mismatch.
+
+node_modules
+npm-debug.log*
+yarn-error.log*
+
+# Tests, tools and fixtures are not needed to run the service.
+tests
+docs
+tools
+
+# Local configuration and secrets.
+.env
+.env.local
+.env.*.local
+.puku-cli
+.git
+.gitignore
+.github
+
+# Editor and OS noise.
+.vscode
+.idea
+*.swp
+.DS_Store
+Thumbs.db
+
+# Not copied into the image anyway, but keeping them out of the context
+# makes the build faster.
+Dockerfile
+.dockerignore
+render.yaml
+README.md
+NIGHT_WATCH_SPEC.md
+guidancegpt.txt

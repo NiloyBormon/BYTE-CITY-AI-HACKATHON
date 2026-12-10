@@ -1,0 +1,36 @@
+# Run the tests, the compiler checks and the Night 0 replay on every push.
+#
+# The load test is not run here: it starts a server and takes a few seconds,
+# which is more than a unit test needs. `npm run verify` runs everything
+# locally.
+
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Tests
+        run: npm test
+
+      - name: Compiler against the spec's expected ASTs
+        run: npm run check:compiler
+
+      - name: Replay the Night 0 fixture
+        run: npm run replay

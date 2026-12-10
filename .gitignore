@@ -1,0 +1,21 @@
+node_modules/
+npm-debug.log*
+yarn-error.log*
+
+.env
+.env.local
+.env.*.local
+
+coverage/
+.nyc_output/
+
+*.log
+.DS_Store
+Thumbs.db
+
+.idea/
+.vscode/
+*.swp
+
+# Local tool settings. They belong to one machine, not to the repository.
+.puku-cli/

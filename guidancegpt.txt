@@ -1,0 +1,833 @@
+# NIGHT WATCH — Implementation Continuation Prompt
+
+## 1. Your role and current objective
+
+Act as a senior backend engineer, rule-engine architect, AI systems engineer, and competitive hackathon developer.
+
+You have already completed the planning phase for the BYTE CITY AI Hackathon, RUET CSE FEST 2K27 — Mission 01: Night Watch.
+
+**Do not restart the planning phase. Begin implementation immediately.**
+
+Review your existing plan, repository structure, completed work, and previous architectural decisions. Continue from the current state, preserving correct implementations and modifying anything that conflicts with the official specifications.
+
+Your primary objective is to maximize the official automated grading score, not to build unnecessary features or demonstrate architectural complexity.
+
+## 2. Source of truth
+
+Use the following documents as the authoritative requirements:
+
+- `NIGHT_WATCH_SPEC.md`
+- `Night_Watch_Problem_Statement.pdf`
+- `Night_Watch_Rule_Language.pdf`
+- `Night_Watch_Night_0.json`
+
+The original official PDFs take precedence if there is any conflict with the extracted Markdown specification.
+
+Distinguish official requirements from sections marked `[GAP]` and `[SUGGESTION]`.
+
+Do not invent additional banking policies, fraud detection rules, features, API requirements, or business logic.
+
+If a behavior is unspecified, isolate the assumption in a configurable function, document it, and continue building.
+
+## 3. Mandatory technology stack
+
+Use:
+
+- Node.js with JavaScript
+- Express.js for HTTP API
+- ES modules
+- Async/await and Promises
+- Map and Set for session-specific state
+- A per-session single-writer processing queue
+- Abstract Syntax Tree for compiled rules
+- Node.js Test Runner and Supertest
+- Environment variables for configuration and secrets
+- Docker-compatible deployment
+
+Prefer lightweight dependencies and straightforward, maintainable implementations.
+
+Do not introduce React, frontend dashboards, authentication, MongoDB, Redis, microservices, or unnecessary infrastructure unless they solve a demonstrated requirement.
+
+A single-process modular backend is preferred for this competition. If persistence is necessary for deployment reliability, implement it without compromising ordering or atomicity.
+
+## 4. Implementation priorities
+
+Optimize development according to the official scoring distribution:
+
+| Component | Marks |
+|---|---:|
+| Facts and features | 18 |
+| Rule engine | 14 |
+| Concurrency | 12 |
+| Out-of-order handling | 12 |
+| Fraud consequences | 12 |
+| Ledger | 10 |
+| Idempotency | 9 |
+| Validation | 7 |
+| Isolation | 6 |
+| Total | 100 |
+
+All nine components must be implemented and tested.
+
+Prioritize correctness, deterministic behavior, response latency, and reliability over visual presentation or unnecessary complexity.
+
+## 5. Recommended repository structure
+
+Adapt your existing repository rather than rebuilding it unnecessarily.
+
+```text
+night-watch/
+├── src/
+│   ├── app.js
+│   ├── server.js
+│   ├── routes/
+│   │   └── decide.routes.js
+│   ├── controllers/
+│   │   └── decide.controller.js
+│   ├── middleware/
+│   │   ├── validation.js
+│   │   └── errorHandler.js
+│   ├── session/
+│   │   ├── sessionManager.js
+│   │   ├── sessionState.js
+│   │   ├── eventSequencer.js
+│   │   └── idempotency.js
+│   ├── engine/
+│   │   ├── decisionEngine.js
+│   │   ├── ruleCompiler.js
+│   │   ├── ruleParser.js
+│   │   ├── ruleEvaluator.js
+│   │   ├── operators.js
+│   │   ├── keywordRegistry.js
+│   │   └── astValidator.js
+│   ├── features/
+│   │   ├── featureRegistry.js
+│   │   ├── featureEngine.js
+│   │   ├── builtinFacts.js
+│   │   └── historyStore.js
+│   ├── banking/
+│   │   ├── ledger.js
+│   │   ├── holdManager.js
+│   │   ├── freezeManager.js
+│   │   └── analystVerdict.js
+│   └── utils/
+│       ├── timestamp.js
+│       ├── canonicalJson.js
+│       └── logger.js
+├── tests/
+│   ├── unit/
+│   ├── integration/
+│   ├── concurrency/
+│   ├── adversarial/
+│   └── fixtures/
+├── scripts/
+│   ├── replayNight0.js
+│   └── loadTest.js
+├── docs/
+│   ├── ASSUMPTIONS.md
+│   └── IMPLEMENTATION_STATUS.md
+├── package.json
+├── package-lock.json
+├── Dockerfile
+├── .env.example
+├── .gitignore
+└── README.md
+```
+
+This structure is guidance, not a reason to discard existing working code.
+
+## 6. Implement the exact API contract
+
+Expose:
+
+```text
+GET /health
+POST /decide
+```
+
+Health response:
+
+```json
+{"status":"ok"}
+```
+
+The `/decide` endpoint must synchronously return the response corresponding to the submitted event, even when the HTTP handler must asynchronously wait for an earlier sequence.
+
+Support every official event type:
+
+- SESSION_START
+- SESSION_END
+- RULES_UPDATE
+- ANALYST_VERDICT
+- BENEFICIARY_ADD
+- LOGIN
+- DEVICE_CHANGE
+- SIM_SWAP
+- PASSWORD_RESET
+- TRANSFER
+- MFS_CASHOUT
+- CARD_TXN
+- BILL_PAY
+- SALARY_CREDIT
+- REMITTANCE_IN
+
+All responses must follow the official JSON schema.
+
+Every successful non-money event must return:
+
+```json
+{
+  "decision": "ACK",
+  "reason_codes": ["NONE"],
+  "matched_rules": [],
+  "actions": []
+}
+```
+
+Never return extra diagnostic information that changes the required response fields.
+
+## 7. Implement session isolation and state management
+
+Maintain completely independent state for every `session_id`.
+
+Each session should maintain:
+
+```text
+session_id
+nextExpectedSeq
+pendingEvents
+processedResponses
+payloadFingerprints
+skippedSequences
+accounts
+availableBalances
+openHolds
+frozenAccounts
+confirmedFraudPayees
+hourlyHoldCounters
+currentRuleset
+compiledRules
+requiredFacts
+eventHistory
+gapTimer
+processingState
+```
+
+Use a single-writer processing model per session.
+
+Different sessions must process independently and concurrently.
+
+Never allow one session's balances, history, rules, or fraud information to affect another session.
+
+Do not assume that Node.js being single-threaded automatically prevents race conditions. Asynchronous operations can still interleave.
+
+## 8. Implement robust event sequencing
+
+Events must be processed in sequence order, not arrival order.
+
+Implement the following:
+
+1. Validate the incoming event.
+2. Identify its session.
+3. Check for processed or pending duplicates.
+4. Check for payload mismatches.
+5. Insert valid new events into the pending buffer.
+6. Process the next expected sequence when available.
+7. Continue draining consecutive buffered events.
+8. When a sequence is missing and a later event exists, start the configured gap timer.
+9. On timeout, skip the missing sequence according to a documented gap policy.
+10. Continue processing buffered events.
+11. Return `409 STALE_SEQ` for late arrivals of skipped events.
+
+Use `config.gap_timeout_ms`, which is 1500 ms in the official nights.
+
+Do not restart the same missing sequence's timer whenever another request arrives.
+
+Avoid accumulating unnecessary delays when multiple sequence numbers are missing. Test consecutive gaps explicitly.
+
+Never use `received_at` to determine processing order or feature values.
+
+All decisions must be returned within the official 8-second HTTP limit.
+
+Use non-blocking asynchronous waiting. Never busy-wait or hold a lock that prevents missing earlier events from being accepted.
+
+## 9. Implement idempotency correctly
+
+Use `(session_id, seq)` as the event identity.
+
+For duplicate events:
+
+- Identical payload and already processed: return the original stored HTTP status and response.
+- Identical payload and still pending: attach the request to the original pending result.
+- Different payload for an existing sequence: return `409 PAYLOAD_MISMATCH`.
+- Previously skipped sequence: return `409 STALE_SEQ`.
+
+Use stable payload comparison or canonical JSON hashing so JSON property order does not create false mismatches.
+
+Document the treatment of unrecognized fields according to the official instruction to ignore them.
+
+Duplicates must never repeat:
+
+- Balance deductions
+- Credits
+- Hold reservations
+- Hold releases
+- Freeze actions
+- History insertion
+- Ruleset updates
+- Analyst verdict effects
+
+Cache the entire original response, not just its decision. A duplicate must return the original balance and facts even if the session state has changed.
+
+Also preserve original 422 responses for duplicate delivery.
+
+## 10. Build the English-to-rule compiler
+
+This is a critical AI component.
+
+Build the following pipeline:
+
+```text
+English rule text
+        ↓
+Semantic phrase recognition
+        ↓
+Keyword mapping
+        ↓
+Operator and value extraction
+        ↓
+Logical group reconstruction
+        ↓
+Decision/reason/freeze/stop extraction
+        ↓
+AST generation
+        ↓
+AST validation
+        ↓
+Compiled rule cache
+```
+
+Represent compiled rules using the official structure:
+
+```json
+{
+  "id": "RULE-ID",
+  "when": {
+    "all": [
+      {
+        "fact": "event.amount",
+        "op": "gte",
+        "value": 50000
+      },
+      {
+        "fact": "counterparty.is_new",
+        "op": "eq",
+        "value": true
+      }
+    ]
+  },
+  "then": {
+    "decision": "HOLD",
+    "reason": "ACCOUNT_TAKEOVER",
+    "freeze": false
+  },
+  "stop": false
+}
+```
+
+Use a deterministic compiler as the primary implementation.
+
+Support:
+
+- Condition-first rules
+- Outcome-first rules
+- Multi-sentence rules
+- Alternative natural-language wording
+- Nested logical conditions up to five levels
+- AND, OR and NOT
+- Empty groups and lists
+- Numeric thresholds
+- Boolean and string values
+- Quoted Bangla, Banglish and English text
+- Enum mapping
+- Missing and undefined facts
+- Every official outcome and stop convention
+
+Do not use a simplistic regular expression that independently extracts conditions but loses their logical grouping.
+
+Do not hardcode rule IDs, thresholds, ruleset versions, or practice dataset patterns.
+
+Build semantic keyword recognition from the complete official keyword table.
+
+Preserve quoted strings exactly during parsing.
+
+### Optional hybrid AI fallback
+
+If a deterministic parser cannot reliably understand a valid rule, an LLM may translate the English into the same official AST.
+
+Use the LLM strictly as a compiler, never as the transaction decision-maker.
+
+Requirements:
+
+- Structured JSON output
+- Complete official keyword dictionary
+- Strict AST validation
+- Low-latency execution
+- Bounded timeout
+- Compilation caching
+- No invented fraud logic
+- No transaction memo interpreted as instructions
+- No API key embedded in source code
+
+Compile only during SESSION_START and RULES_UPDATE.
+
+Do not make an LLM API call for every transaction.
+
+If an LLM provider is unavailable or too slow, the deterministic execution engine must remain functional.
+
+## 11. Implement the deterministic rule evaluator
+
+Support all official operators:
+
+```text
+eq
+neq
+gt
+gte
+lt
+lte
+in
+not_in
+contains_any
+is_missing
+```
+
+Support recursive logical conditions:
+
+```text
+all
+any
+not
+```
+
+Enforce exact semantics:
+
+- Missing and null facts return false for every operator except `is_missing`.
+- Missing facts must also return false for `neq` and `not_in`.
+- Boolean values are not numeric values.
+- Never perform implicit JavaScript type coercion.
+- Empty `all` is true.
+- Empty `any` is false.
+- An unknown keyword is a missing fact.
+- Strings are case-sensitive except where the official operator specifies otherwise.
+- `contains_any` uses Unicode NFC normalization and lowercase comparison.
+
+Evaluate enabled rules in ascending priority order, breaking ties by rule ID in ascending code-point order.
+
+A matching rule with `stop: true` prevents further evaluation.
+
+Disabled rules must not contribute matches or required facts.
+
+Use the live ruleset's default outcome when no rule matches.
+
+The supplied specifications do not clearly define how conflicting outcomes from multiple matched rules combine or whether repeated reason codes are deduplicated.
+
+Review the official documents again for clarification. If none exists, use a documented provisional policy, isolated in a replaceable `resolveMatchedRules()` function.
+
+Do not present that assumption as an official rule.
+
+## 12. Implement the complete facts and features engine
+
+Create a declarative registry containing every exact feature name in the official keyword table.
+
+Each feature should specify:
+
+```text
+keyword
+event types
+grouping key
+time window
+aggregation operation
+filter condition
+include current event
+empty result
+```
+
+Support:
+
+- Event counts
+- Amount sums
+- Maximum amounts
+- Distinct values
+- Latest event fields
+- Minutes since an event
+- Filtered event counts
+- Current-event-inclusive aggregations
+
+Implement every documented built-in fact and feature, not only those appearing in Night 0.
+
+Pay attention to naming inconsistencies such as:
+
+```text
+f.card_cnt_5m
+f.card_count_10m
+f.card_txn_15m
+f.card_30m
+f.out_cnt_60m
+f.out_count_10m
+f.out_sum_30m_inc
+f.failed_25m
+```
+
+Never generate unsupported features by extrapolating naming patterns.
+
+Feature history must include every previously processed valid event regardless of its decision, including declined and held transactions.
+
+Features must see events that occurred before a RULES_UPDATE.
+
+Do not reset history when rules change.
+
+For every event reaching the rule engine:
+
+- Determine the union of feature and built-in fact names read by all enabled rules.
+- Compute every required fact, including those belonging to rules skipped because of a stop condition.
+- Return missing required values as `null`.
+- Do not echo `event.*` fields.
+- Do not include unused or disabled-rule features.
+
+Evaluate historical windows using event timestamps and inclusive boundaries.
+
+Use the current event only where the feature definition explicitly requires it.
+
+Store the current event in history after its processing is complete so it cannot accidentally count itself twice.
+
+## 13. Implement the banking ledger
+
+Follow the exact official processing order:
+
+```text
+Incoming credit
+        ↓
+Frozen-account check
+        ↓
+Insufficient-funds check
+        ↓
+Rule evaluation
+        ↓
+Hold-capacity enforcement
+        ↓
+Freeze action
+        ↓
+Apply money effect
+        ↓
+Store response and history
+```
+
+Implement:
+
+- APPROVE: debit outgoing amount.
+- HOLD: reserve amount from available balance.
+- DECLINE: no money effect.
+- SALARY_CREDIT: credit available balance.
+- REMITTANCE_IN: credit available balance.
+- Approved INTERNAL transfer: immediately credit receiving account.
+- Held INTERNAL transfer: credit receiver only after a LEGIT analyst verdict.
+
+Incoming money must be credited even when the account is frozen.
+
+Never allow concurrent outgoing payments to produce an overdraft.
+
+Keep every ledger mutation inside the serialized session processing operation.
+
+Perform all calculations using safe integer arithmetic. Values may exceed 32-bit limits. Do not use JavaScript bitwise operators for amounts. If values exceed the safe integer range, use lossless JSON parsing and appropriate exact integer arithmetic.
+
+## 14. Implement analyst verdicts, holds and freezes
+
+For an unresolved HOLD:
+
+- FRAUD: release the reserved amount.
+- LEGIT: capture the reservation.
+- LEGIT on an INTERNAL transfer: credit the receiving account.
+
+Repeated verdicts must not repeat financial effects.
+
+A FRAUD analyst verdict on a previously processed TRANSFER must mark its counterparty as confirmed fraudulent, regardless of that transfer's original decision.
+
+Maintain hourly hold capacity using the simulated event timestamp and Dhaka date/hour.
+
+Resolved holds must not restore the hourly capacity.
+
+If the capacity is exceeded:
+
+```text
+decision = APPROVE
+reason_codes = ["HOLD_CAPACITY_EXCEEDED"]
+matched_rules = original matched rules
+```
+
+Implement permanent session-level account freezing according to the official pipeline.
+
+Do not invent an unfreeze operation.
+
+## 15. Implement complete request validation
+
+Return exact HTTP statuses and error codes:
+
+```text
+400 MALFORMED_JSON
+400 MISSING_FIELD
+400 INVALID_FIELD
+400 UNKNOWN_TYPE
+400 UNKNOWN_SESSION
+400 UNKNOWN_ACCOUNT
+409 PAYLOAD_MISMATCH
+409 STALE_SEQ
+422 COMPILATION_FAILED
+```
+
+Validate all required nested fields, event-specific fields, data types, enum values, amounts and timestamps.
+
+Handle these special cases:
+
+- Missing or null memo is permitted.
+- `counterparty.first_seen` must exist but may be null.
+- `avg_monthly_out` may be zero.
+- Unknown additional fields must be ignored.
+- INTERNAL transfer destination accounts must exist.
+- Invalid 400 events must never mutate state, enter history, or consume their sequence.
+
+A failed compilation consumes its sequence.
+
+On failed RULES_UPDATE, preserve the previous ruleset.
+
+On failed SESSION_START compilation, initialize the session with its accounts and default outcome according to the specification.
+
+## 16. Build an automated grading simulator
+
+Create a replay harness using the official `Night_Watch_Night_0.json`.
+
+Do not simply replay events sequentially.
+
+Respect the delivery wave information, including concurrent and out-of-order requests.
+
+Compare:
+
+- HTTP status
+- Decision
+- Reason codes and their order
+- Matched rules and their order
+- Actions
+- Balance after
+- Required facts
+
+Ignore exact explanation wording during scoring, but ensure it is present and faithful for money events.
+
+Night 0 sequence 6 must produce:
+
+```json
+{
+  "decision": "HOLD",
+  "reason_codes": ["ACCOUNT_TAKEOVER"],
+  "matched_rules": ["R-ATO-03"],
+  "actions": [],
+  "balance_after": 65000,
+  "facts": {
+    "f.mins_since_sim_swap": 15,
+    "counterparty.is_new": true,
+    "f.out_count_10m": 0,
+    "f.failed_logins_45m": 2
+  }
+}
+```
+
+The actual response must additionally contain the required explanation string.
+
+Passing Night 0 is the minimum acceptance criterion, not proof that the hidden tests will pass.
+
+## 17. Generate adversarial and hidden-test-style cases
+
+Create independent tests for:
+
+- 30 simultaneous withdrawals
+- Multiple simultaneous sessions
+- Duplicate requests before processing
+- Duplicate requests after processing
+- Duplicate ruleset updates
+- Conflicting duplicate payloads
+- Out-of-order money events
+- Missing sequences
+- Consecutive missing sequences
+- Late arrivals
+- Invalid events followed by corrected events
+- Frozen-account incoming credits
+- Insufficient funds
+- Internal transfers
+- Hold capacity exhaustion
+- Repeated analyst verdicts
+- Ruleset replacement
+- Feature history across ruleset changes
+- Multiple matching rules
+- Rule priority ties
+- Disabled rules
+- Unknown features
+- Missing values
+- Nested logical expressions
+- Numeric and boolean type mismatches
+- Unicode memo matching
+- Exact time-window boundaries
+- Midnight rollover
+- Large monetary amounts
+- Compilation failures
+- English rule paraphrases
+
+Test every registered feature independently against manually calculated expected results.
+
+Generate randomized event sequences and compare ledger results against a simple reference implementation.
+
+Run tests repeatedly to detect race conditions and nondeterministic behavior.
+
+Never fabricate passing test results.
+
+## 18. Performance and reliability requirements
+
+The official request timeout is eight seconds.
+
+Aim for:
+
+- Normal rule evaluation: below 100 ms.
+- Normal ledger operation: below 50 ms.
+- Missing sequence resolution: approximately the configured gap timeout.
+- Rule compilation: fast enough to remain safely within the request deadline.
+- Independent concurrent session processing.
+
+These are engineering targets, not official scoring thresholds.
+
+Use:
+
+- Compiled-rule caching
+- Per-event fact memoization
+- Efficient history indexing
+- Non-blocking I/O
+- Bounded external API calls
+- Structured error handling
+- Graceful shutdown
+- Memory monitoring
+
+Do not discard event history or duplicate response caches prematurely.
+
+Start with a correct reference implementation, benchmark it, and optimize demonstrated bottlenecks.
+
+Never return an invented APPROVE, DECLINE or HOLD simply to avoid a timeout.
+
+## 19. Deployment requirements
+
+Prepare the backend for public HTTPS deployment.
+
+Use:
+
+```text
+process.env.PORT
+```
+
+Bind the server to:
+
+```text
+0.0.0.0
+```
+
+Provide:
+
+- Production start script
+- Test script
+- Dockerfile
+- Locked dependencies
+- Environment variable documentation
+- Health endpoint
+- Deployment instructions
+- Public HTTPS readiness checks
+
+If using in-memory session state, deploy a single Node.js process without uncontrolled horizontal scaling or worker clustering.
+
+Choose a hosting configuration that minimizes unexpected restarts, suspension and state loss.
+
+The service must remain available throughout the official 48-hour evaluation period.
+
+Do not deploy untested changes.
+
+Respect the contest submission deadline and prohibition on commits or redeployments after submissions lock.
+
+## 20. Autonomous implementation workflow
+
+Follow this execution sequence:
+
+Phase 1 — Inspect the existing plan and repository.
+
+Phase 2 — Identify incomplete modules and specification conflicts.
+
+Phase 3 — Implement session management, API validation, sequencing and idempotency.
+
+Phase 4 — Implement ledger, holds, freezes and analyst verdicts.
+
+Phase 5 — Implement the complete facts and features registry.
+
+Phase 6 — Implement English rule compilation and deterministic evaluation.
+
+Phase 7 — Integrate the entire decision pipeline.
+
+Phase 8 — Replay Night 0 and correct failures.
+
+Phase 9 — Execute adversarial, concurrency and isolation tests.
+
+Phase 10 — Benchmark, optimize and harden the backend.
+
+Phase 11 — Prepare deployment and submission documentation.
+
+Adapt the sequence if existing modules are already complete.
+
+After every phase:
+
+1. Run the relevant tests.
+2. Fix discovered failures.
+3. Update implementation status.
+4. Continue to the next incomplete phase.
+
+Do not repeatedly ask me to approve routine engineering decisions.
+
+Do not stop after presenting plans, sample code or pseudocode.
+
+Actually create, modify, integrate and test the repository files.
+
+## 21. Final deliverables
+
+Before declaring the project complete, provide:
+
+- Fully working Node.js and Express backend
+- Complete source code
+- Official rule keyword registry
+- English-to-AST compiler
+- Deterministic rule evaluator
+- Session-isolated event processing
+- Accurate banking ledger
+- Automated test suite
+- Night 0 replay report
+- Concurrency test report
+- Performance benchmark
+- List of passed and failed tests
+- Known limitations
+- Documented assumptions
+- Docker configuration
+- Deployment instructions
+- Submission checklist
+- Concise technical explanation of the architecture
+
+## Final directive
+
+The goal is not to build the most sophisticated-looking AI system.
+
+The goal is to build the most accurate, reliable and deterministic implementation of the official Night Watch specification within the available hackathon time.
+
+Do not overengineer. Do not hardcode the practice dataset. Do not add unauthorized fraud rules. Do not claim unverified test results.
+
+Use the existing plan as your starting point and begin implementation now.
+
+**BUILD → TEST → FIX → VERIFY → OPTIMIZE → DEPLOY.**

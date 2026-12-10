@@ -1,0 +1,20 @@
+# Normalise line endings so a repository written on Windows runs on Linux
+# without change. The deployment target is Render's Linux runtime, so the
+# files must end up with LF endings there.
+* text=auto eol=lf
+
+*.js   text eol=lf
+*.json text eol=lf
+*.yml  text eol=lf
+*.yaml text eol=lf
+*.md   text eol=lf
+*.sh   text eol=lf
+*.example text eol=lf
+
+# The fixture is compared byte for byte in the Night 0 replay.
+tests/fixtures/*.json text eol=lf
+
+# These are binary and must never be touched.
+*.png  binary
+*.jpg  binary
+*.ico  binary
