@@ -48,6 +48,27 @@ npm run verify
 
 Expected output ends with `== ALL CHECKS PASSED`.
 
+### Checking a deployed service
+
+Three scripts talk to a running server over HTTP, so they check the
+deployment and not just the code — the build, the start command, the port
+handling and the TLS termination in front of it:
+
+```bash
+node scripts/replayLive.js https://your-service.onrender.com
+# replays the Night 0 fixture, out-of-order wave included, and compares
+# every field of every response against the fixture's expected output
+
+node scripts/checkHoldLive.js https://your-service.onrender.com
+# builds a night where a rule fires, and prints the full HOLD response
+
+node scripts/checkErrorsLive.js https://your-service.onrender.com
+# the error surface: all nine codes, idempotency, and the health endpoint
+```
+
+All three exit non-zero when something does not match, so they can be pointed
+at a deployed URL in CI as well.
+
 ## The API
 
 ### `GET /health`
