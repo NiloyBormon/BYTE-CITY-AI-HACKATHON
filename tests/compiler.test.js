@@ -321,3 +321,105 @@ describe('the rules of Night 0', () => {
     assert.equal(compiled.stop, false);
   });
 });
+
+describe('the outcome clause does not leak into the condition', () => {
+  // Regression: the outcome span was removed from the rule text but the
+  // words around it were left behind, and the leftover became a second
+  // condition. The rule then never matched.
+  it('drops the reason that trails the decision', () => {
+    assert.deepEqual(
+      when('If the amount is 1000 Taka or more, then hold it for the analysts as a suspicious payment.'),
+      { fact: 'event.amount', op: 'gte', value: 1000 },
+    );
+  });
+
+  it('drops the reason that trails the decision without a "then"', () => {
+    assert.deepEqual(
+      when('If the amount is 1000 Taka or more, decline it as a suspicious payment.'),
+      { fact: 'event.amount', op: 'gte', value: 1000 },
+    );
+  });
+
+  it('drops the connective that introduces the outcome', () => {
+    assert.deepEqual(
+      when('If the amount is 1000 Taka or more, then hold it for the analysts.'),
+      { fact: 'event.amount', op: 'gte', value: 1000 },
+    );
+  });
+
+  it('still reads the reason code of a known reason', () => {
+    const compiled = compile(
+      'If the amount is 1000 Taka or more, then decline it as an account takeover and freeze the account.',
+    );
+    assert.deepEqual(compiled.when, { fact: 'event.amount', op: 'gte', value: 1000 });
+    assert.equal(compiled.then.decision, 'DECLINE');
+    assert.equal(compiled.then.reason, 'ACCOUNT_TAKEOVER');
+    assert.equal(compiled.then.freeze, true);
+  });
+
+  it('reads exactly one fact from a one-clause rule', () => {
+    const compiled = compileRuleset({
+      version: 'R-1',
+      default: { decision: 'APPROVE', reason: 'NONE' },
+      rules: [{
+        id: 'R-1',
+        priority: 10,
+        enabled: true,
+        text: 'If the amount is 1000 Taka or more, then hold it for the analysts as a suspicious payment.',
+      }],
+    });
+    assert.deepEqual(compiled.factNames, ['event.amount']);
+  });
+});
+
+describe('a ruleset whose rules can never match does not compile', () => {
+  // Regression: such a ruleset compiled successfully and silently replaced
+  // the working one, approving everything. §8.8 says a ruleset that cannot
+  // be compiled leaves the previous ruleset in force.
+  it('rejects a ruleset whose only rule names an unknown fact', () => {
+    assert.throws(
+      () => compileRuleset({
+        version: 'R-1',
+        default: { decision: 'APPROVE', reason: 'NONE' },
+        rules: [{
+          id: 'R-1',
+          priority: 10,
+          enabled: true,
+          text: 'If the flux capacitor is fluxing, then approve it.',
+        }],
+      }),
+      /could ever match/,
+    );
+  });
+
+  it('accepts a ruleset with one readable rule and one that is not', () => {
+    const compiled = compileRuleset({
+      version: 'R-1',
+      default: { decision: 'APPROVE', reason: 'NONE' },
+      rules: [
+        {
+          id: 'R-GOOD',
+          priority: 10,
+          enabled: true,
+          text: 'If the amount is 1000 Taka or more, then decline it as a suspicious payment.',
+        },
+        {
+          id: 'R-BAD',
+          priority: 20,
+          enabled: true,
+          text: 'If the flux capacitor is fluxing, then approve it.',
+        },
+      ],
+    });
+    assert.equal(compiled.rules.length, 2);
+  });
+
+  it('accepts an empty ruleset', () => {
+    const compiled = compileRuleset({
+      version: 'R-1',
+      default: { decision: 'APPROVE', reason: 'NONE' },
+      rules: [],
+    });
+    assert.equal(compiled.rules.length, 0);
+  });
+});

@@ -50,7 +50,7 @@ Expected output ends with `== ALL CHECKS PASSED`.
 
 ### Checking a deployed service
 
-Three scripts talk to a running server over HTTP, so they check the
+Four scripts talk to a running server over HTTP, so they check the
 deployment and not just the code — the build, the start command, the port
 handling and the TLS termination in front of it:
 
@@ -64,10 +64,19 @@ node scripts/checkHoldLive.js https://your-service.onrender.com
 
 node scripts/checkErrorsLive.js https://your-service.onrender.com
 # the error surface: all nine codes, idempotency, and the health endpoint
+
+node scripts/checkPlanLive.js https://your-service.onrender.com
+# every expectation written in the manual test plan
 ```
 
-All three exit non-zero when something does not match, so they can be pointed
+All four exit non-zero when something does not match, so they can be pointed
 at a deployed URL in CI as well.
+
+### Checking it by hand
+
+`docs/MANUAL_TEST_PLAN.md` has copy-pasteable cases for every endpoint and
+every error code, each with the expected response written out. It is meant
+to be run in a terminal, one case at a time, against a live service.
 
 ## The API
 

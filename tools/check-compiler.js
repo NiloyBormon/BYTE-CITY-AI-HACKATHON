@@ -90,6 +90,17 @@ const TEXTS = {
 
 const show = (value) => JSON.stringify(value);
 
+// The compiled rule carries two bookkeeping fields the spec's AST does not:
+// "readable" and "matchable". Only the AST fields are compared, so the
+// check still describes exactly the form §12 prints.
+const AST_FIELDS = ['id', 'priority', 'enabled', 'when', 'then', 'stop'];
+
+const astOf = (rule) => {
+  const out = {};
+  for (const field of AST_FIELDS) out[field] = rule[field];
+  return out;
+};
+
 let failures = 0;
 
 for (const [ruleId, expected] of Object.entries(EXPECTED)) {
@@ -100,7 +111,7 @@ for (const [ruleId, expected] of Object.entries(EXPECTED)) {
     text: TEXTS[ruleId],
   });
 
-  if (JSON.stringify(actual) === JSON.stringify(expected)) {
+  if (JSON.stringify(astOf(actual)) === JSON.stringify(expected)) {
     console.log(`PASS  ${ruleId}`);
     continue;
   }

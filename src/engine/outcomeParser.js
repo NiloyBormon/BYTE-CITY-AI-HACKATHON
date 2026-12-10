@@ -123,7 +123,6 @@ export function segment(text) {
   for (const cut of cuts) {
     work = `${work.slice(0, cut.index)} ${work.slice(cut.index + cut[0].length)}`;
   }
-
   const conditionText = cleanCondition(work);
 
   let reason = null;
@@ -142,18 +141,61 @@ export function segment(text) {
   return { conditionText, outcome, unrecognisedOutcome: unrecognised };
 }
 
-/** Tidy the leftover text after the outcome spans were removed. */
+/**
+ * Tidy the leftover text after the outcome spans were removed.
+ *
+ * Removing the decision span ("hold it for the analysts") leaves the words
+ * that surrounded it. Two kinds of leftover are removed here:
+ *
+ *   1. The connective that introduced the outcome: "then", "and then".
+ *   2. The reason tail that followed the decision: "as a suspicious payment".
+ *      The reason words of the known codes are matched and removed as spans,
+ *      but an unknown reason word is not, so it would otherwise be left in
+ *      the condition and become a spurious second clause.
+ *
+ * A "then" that introduces the outcome is always a boundary: everything from
+ * it to the end of the text belongs to the outcome, not to the condition.
+ */
 export function cleanCondition(text) {
   let body = normalise(text);
+
+  // Everything from "then" onwards is the outcome clause. The stop and
+  // freeze spans were already removed, so what is left of the tail is
+  // connective and reason wording.
+  const thenAt = body.search(/\bthen\b/i);
+  if (thenAt !== -1) {
+    body = body.slice(0, thenAt);
+  }
+
   body = body.replace(/\s*,\s*,+/g, ', ');
   body = body.replace(/^[\s,;.:]+/, '');
-  // A trailing "then" survives when the outcome was removed from
-  // "... , then decline it". Removing the outcome leaves the commas that
-  // separated it behind, so the "then" is stripped along with any trailing
-  // punctuation.
   body = body.replace(/\s*\bthen\b\s*[,;.:]*\s*$/i, '');
   body = body.replace(/[\s,;.:]+$/, '');
   body = body.replace(LEADING_FILLER, '');
   body = body.replace(/[\s,;.:]+$/, '');
+  body = body.replace(/,+\s*$/, '');
+
+  // A trailing reason tail with no "then" to mark the boundary: the
+  // condition ends where the outcome began, so the words after the removed
+  // decision span are dropped.
+  body = stripReasonTail(body);
+
   return normalise(body);
+}
+
+/**
+ * Drop the words that trailed the decision span.
+ *
+ * "decline it as a suspicious payment" leaves "as a suspicious payment"
+ * behind once the decision is removed. A reason phrase always starts with
+ * "as", "with" or "for", and runs to the end of the clause.
+ */
+function stripReasonTail(body) {
+  const match = body.match(/\s[,;:]?\s*\b(?:as|with|for)\b\s+\S.*$/i);
+  if (match === null) return body;
+  // Only strip it when it is at the end: a condition that legitimately
+  // mentions "as" mid-sentence must survive.
+  const index = match.index + match[0].length;
+  if (index !== body.length) return body;
+  return body.slice(0, match.index);
 }
